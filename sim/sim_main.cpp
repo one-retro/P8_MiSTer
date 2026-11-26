@@ -167,6 +167,7 @@ int main(int argc, char** argv) {
 	uint32_t frames = 0;
 	uint64_t max_cycles = 2000000000ull;
 	bool hash = false, trace_pc = false, check_video = false, show_fps = false, blit_stats = false, blit_trace = false;
+	int scale = 0;   // CRT scale (p8_video): 0-5 = 1x, 1.5x, 1.75x, 2x, 3x, 4x
 	uint64_t blt_ops = 0, blt_cyc = 0;
 	uint32_t buttons = 0;
 	int reset_at = 0;
@@ -199,6 +200,7 @@ int main(int argc, char** argv) {
 		else if (a == "--trace-pc") trace_pc = true;
 		else if (a == "--check-video") check_video = true;
 		else if (a == "--show-fps") show_fps = true;
+		else if (a == "--scale") scale = atoi(next());
 		else if (a == "--ddr-latency") ddr.latency = atoi(next());
 		else if (a == "--ddr-busy") ddr.busy_pct = atoi(next());
 		else if (a == "--seed") rng_state = strtoull(next(), 0, 0) | 1;
@@ -265,6 +267,7 @@ int main(int argc, char** argv) {
 	t->frames = frames;
 	t->buttons = buttons;
 	t->show_fps = show_fps;
+	t->scale = scale;
 	t->ioctl_download = 0;
 	t->ioctl_wr = 0;
 	t->img_mounted = 0;
@@ -275,6 +278,7 @@ int main(int argc, char** argv) {
 	// video capture
 	std::vector<uint32_t> img(128 * 128, 0), last(128 * 128, 0);
 	int vx = 0, vy = 0, vframes = 0;
+	std::vector<bool> rows(128, false), last_rows(128, false);   // rows scanned out
 	bool prev_vs = false, prev_hs = false, had_de_line = false;
 
 	uint64_t cyc = 0;
@@ -390,10 +394,13 @@ int main(int argc, char** argv) {
 
 		if (t->ce_pix) {
 			bool de = !t->hblank && !t->vblank;
-			if (t->vs && !prev_vs) { vy = 0; if (vframes++ > 0) last = img; }
+			if (t->vs && !prev_vs) { vy = 0; if (vframes++ > 0) { last = img; last_rows = rows; } rows.assign(128, false); }
 			if (t->hs && !prev_hs) { if (had_de_line) vy++; had_de_line = false; vx = 0; }
 			if (de) {
-				if (vx < 128 && vy < 128) img[vy * 128 + vx] = (t->r << 16) | (t->g << 8) | t->b;
+				// scaled: a line shows the source row p8_video is on (the
+				// lines of a row are alike; 2x leaves 8 rows out)
+				int ry = scale ? t->rootp->p8_soc__DOT__video__DOT__src_y : vy;
+				if (vx < 128 && ry < 128) { img[ry * 128 + vx] = (t->r << 16) | (t->g << 8) | t->b; rows[ry] = true; }
 				vx++;
 				had_de_line = true;
 			}
@@ -495,8 +502,9 @@ int main(int argc, char** argv) {
 		std::vector<uint32_t> want(128 * 128);
 		render(ram.data(), want.data());
 		const std::vector<uint32_t>& got = vframes > 1 ? last : img;
+		const std::vector<bool>& seen = vframes > 1 ? last_rows : rows;
 		for (int i = 0; i < 128 * 128; i++)
-			if (got[i] != want[i] && video_bad++ < 5)
+			if (seen[i / 128] && got[i] != want[i] && video_bad++ < 5)
 				fprintf(stderr, "video: pixel %d,%d is %06x, want %06x\n", i % 128, i / 128, got[i], want[i]);
 		printf("video %s (%d pixels differ)\n", video_bad ? "MISMATCH" : "ok", video_bad);
 	}

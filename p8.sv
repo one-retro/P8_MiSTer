@@ -61,6 +61,9 @@ localparam CONF_STR = {
 	"O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
 	"O[10:9],Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
 	"O[4:3],Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%;",
+	// the analog raster's size (p8_video): 1x-2x at 15 kHz, 3x at 31,
+	// 4x at 37.5 kHz; HDMI scales whichever (1x gives it even rows)
+	"O[18:16],CRT scale,1x,1.5x,1.75x,2x (crop),3x 31kHz,4x 37kHz;",
 	"O[5],Show FPS,Off,On;",
 	"O[6],Pause when OSD open,On,Off;",
 	"O[8:7],Mouse speed,Normal,Slow,Fast,Faster;",
@@ -77,6 +80,10 @@ localparam CONF_STR = {
 wire        forced_scandoubler;
 wire  [1:0] buttons;
 wire [127:0] status;
+// CRT scale 0-5 (6 and 7: 1x); 3x and 4x are 31 kHz and up already: no
+// scandoubler
+wire [2:0] crt_scale = status[18:17] == 2'b11 ? 3'd0 : status[18:16];
+wire       hi_scan   = crt_scale >= 3'd4;
 wire [10:0] ps2_key;
 wire [24:0] ps2_mouse;
 wire [15:0] ps2_mouse_ext;
@@ -238,6 +245,7 @@ p8_soc #(.CLK_HZ(100000000)) soc
 	.ps2_key(ps2_key),
 	.frames(32'd0),
 	.show_fps(status[5]),
+	.scale(crt_scale),
 	.img_mounted(img_mounted),
 	.img_readonly(img_readonly),
 	.img_size(img_size[31:0]),
@@ -275,7 +283,7 @@ assign DDRAM_CLK = clk_sys;
 ///////////////////////   VIDEO   ////////////////////////////////
 
 assign CLK_VIDEO = clk_sys;
-assign VGA_SL = status[4] ? status[4:3] - 2'd1 : 2'd0;
+assign VGA_SL = status[4] && !hi_scan ? status[4:3] - 2'd1 : 2'd0;
 
 wire vga_de;
 
@@ -285,8 +293,8 @@ video_mixer #(.LINE_LENGTH(400), .HALF_DEPTH(0), .GAMMA(1)) video_mixer
 	.CE_PIXEL(CE_PIXEL),
 	.ce_pix(ce_pix),
 
-	.scandoubler(forced_scandoubler || status[4:3] != 2'd0),
-	.hq2x(status[4:3] == 2'd1),
+	.scandoubler((forced_scandoubler || status[4:3] != 2'd0) && !hi_scan),
+	.hq2x(status[4:3] == 2'd1 && !hi_scan),
 	.gamma_bus(gamma_bus),
 
 	.R(r), .G(g), .B(b),

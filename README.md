@@ -69,7 +69,13 @@ OSD options:
   them.
 - **Aspect ratio** and **Scale**: the framework's video scaling
   (V-Integer gives a sharp integer scale).
-- **Scandoubler Fx**: HQ2x and scanlines for VGA output.
+- **Scandoubler Fx**: HQ2x and scanlines for VGA output (1x to 2x).
+- **CRT scale**: the size of the analog picture. 1x, 1.5x, 1.75x and 2x
+  are 15 kHz rasters (2x shows 120 of the 128 rows: 256 lines leave a TV
+  no time for its vertical retrace; 1.5x and 1.75x repeat some rows and
+  not others), 3x a 31 kHz one with VGA's timing, 4x 37.5 kHz (800x600's
+  sync and porches). The pixels stay square. HDMI scales any of them;
+  leave it at 1x there for even rows.
 - **Show FPS**: the frames the cart presented in the last second, top left.
 - **Pause when OSD open** (on by default): the cart, its clock and its
   sound stop while the OSD is shown.
@@ -98,7 +104,9 @@ No SDRAM module is needed: the core uses 32 MiB of the HPS DDR3, and
 
 The register-level interface (memory map, MMIO registers, performance counters, blitter, audio unit) is in
 [`docs/hardware.md`](docs/hardware.md). Clock: 100 MHz (`clk_sys`, also
-the DDR3 port clock); the video is a 15 kHz / 60 Hz raster.
+the DDR3 port clock); the video is a 59.94 Hz raster at 15.7, 31.5 or
+37.5 kHz (**CRT scale**, `rtl/p8_video.sv`; the testbench
+`sim/video_tb.cpp`, `make video` in the sim image, measures each).
 
 ## Building
 

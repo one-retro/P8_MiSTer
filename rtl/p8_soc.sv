@@ -40,6 +40,7 @@ module p8_soc #(
 	input      [10:0] ps2_key,
 	input      [31:0] frames,       // FRAMES register (0 = run forever)
 	input             show_fps,     // fps overlay
+	input       [2:0] scale,        // CRT scale: 1x, 1.5x, 1.75x, 2x, 3x, 4x (p8_video)
 
 	// save file (hps_io virtual disk 0, 512-byte blocks; SAVE_* registers)
 	input             img_mounted,
@@ -532,7 +533,7 @@ end
 p8_video #(.CLK_HZ(CLK_HZ)) video (
 	.clk(clk), .reset(reset),
 	.cp_addr(cp_addr), .cp_req(cp_req), .cp_gnt(cp_req && !blt_own), .cp_rdata(p8_q),
-	.present(mmio_wr && mreg == 10'h003), .show_fps(show_fps), .vcount(vcount),
+	.present(mmio_wr && mreg == 10'h003), .show_fps(show_fps), .scale(scale), .vcount(vcount),
 	.spin_wr(mmio_wr && mreg == 10'h00c), .spin_data(dm_wdata[15:0]),
 	.ce_pix(ce_pix), .r(r), .g(g), .b(b), .hs(hs), .vs(vs), .hblank(hblank), .vblank(vblank)
 );

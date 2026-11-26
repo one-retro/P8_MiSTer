@@ -19,10 +19,19 @@ $(OBJ)/apu/Vp8_apu: ../rtl/p8_apu.sv ../rtl/p8_bram.sv apu_tb.cpp
 		-Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM \
 		-CFLAGS "-O2" --Mdir $(OBJ)/apu $(abspath ../rtl/p8_apu.sv ../rtl/p8_bram.sv apu_tb.cpp) -o Vp8_apu
 
+# p8_video alone: each CRT scale's raster (video_tb.cpp)
+$(OBJ)/video/Vp8_video: ../rtl/p8_video.sv ../rtl/p8_bram.sv video_tb.cpp
+	verilator --cc --exe --build -O3 -j 0 --top-module p8_video --public-flat-rw \
+		-Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM \
+		+define+P8_SPLASH=\"$(abspath ../rtl/splash.hex)\" \
+		-CFLAGS "-O2" --Mdir $(OBJ)/video $(abspath ../rtl/p8_video.sv ../rtl/p8_bram.sv video_tb.cpp) -o Vp8_video
+
+video: $(OBJ)/video/Vp8_video
+
 docker:
 	docker run --rm -u $$(id -u):$$(id -g) -v $(abspath ..):$(abspath ..) -w $(abspath .) mister-p8-verilator make
 
 clean:
 	rm -rf $(OBJ)
 
-.PHONY: all docker clean
+.PHONY: all video docker clean

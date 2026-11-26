@@ -23,12 +23,25 @@
 // off: the firmware starts it under the loading screen before the cart's
 // top-level code and _init run, which may take seconds without a frame.
 //
-// Timing (DIV clocks per pixel): H_TOTAL x 262 pixels at ~60 Hz (398 at
-// 100 MHz), active 128 x 128 centred in the visible area of a 240-line
-// NTSC-like frame; 4.7 us horizontal sync.
+// Timing: a raster at ~59.94 Hz for each `scale` (the OSD's CRT scale),
+// at a 100 MHz clock. The picture's 128 columns are 128 pixels of `div`
+// clocks each (square pixels, every column as wide); its rows are lines
+// repeated as a Bresenham step `num`/`den` says, the active area centred
+// in the visible part of the standard's frame:
+//
+//   scale  clk/px  line      frame   active lines
+//   1x       16    15.7 kHz  262     128
+//   1.5x     24    15.7 kHz  262     192 (rows 2, 1, 2, 1... lines)
+//   1.75x    28    15.7 kHz  262     224 (4 rows in 7 lines)
+//   2x       32    15.7 kHz  262     240 (rows 4-123: 256 lines leave no
+//                                         time for the vertical retrace)
+//   3x       12    31.5 kHz  525     384 (VGA 640x480's sync and porches)
+//   4x       10    37.5 kHz  625     512 (800x600's)
+//
+// HDMI gets the same raster through the framework's scaler. A new scale
+// takes effect at the next frame.
 
 module p8_video #(
-	parameter DIV = 16,
 	parameter CLK_HZ = 100000000
 ) (
 	input             clk,
@@ -42,6 +55,7 @@ module p8_video #(
 
 	input             present,
 	input             show_fps,
+	input       [2:0] scale,      // 0-5: 1x, 1.5x, 1.75x, 2x, 3x, 4x
 	input             spin_wr,
 	input      [15:0] spin_data,
 	output reg [31:0] vcount,
@@ -56,37 +70,86 @@ module p8_video #(
 	output reg        vblank
 );
 
-localparam V_TOTAL = 262, V_SYNC = 187, V_SYNC_END = 190;
-localparam PIX_HZ = CLK_HZ / DIV;
-localparam H_TOTAL = (PIX_HZ + V_TOTAL * 30) / (V_TOTAL * 60);
-localparam H_SYNC = H_TOTAL - 128, H_SYNC_END = H_SYNC + PIX_HZ / 1000 * 47 / 10000;
-
 // ---------------------------------------------------------------- timing
 
+// the mode's numbers, taken at the start of each frame
+reg  [4:0] m_div;          // clocks per pixel - 1
+reg  [8:0] m_htot;         // pixels per line - 1
+reg  [8:0] m_hs0, m_hs1;   // horizontal sync [m_hs0, m_hs1)
+reg  [9:0] m_vtot;         // lines per frame - 1
+reg  [9:0] m_vact;         // active lines
+reg  [9:0] m_vs0, m_vs1;   // vertical sync [m_vs0, m_vs1)
+reg  [2:0] m_num, m_den;   // source rows per output line: num / den
+reg  [6:0] m_top;          // first source row shown (2x: 4)
+wire [6:0] n_top = scale == 3'd3 ? 7'd4 : 7'd0;   // the next frame's
+
 reg  [4:0] div;
-reg  [8:0] hc;
-reg  [8:0] vc;
-wire       tick = div == DIV - 1;
+reg  [8:0] hc;             // pixel in the line, 0-127 active
+reg  [9:0] vc;             // line in the frame, from the first active one
+reg  [6:0] src_y;          // source row of this line
+reg  [2:0] acc;
+wire       tick = div == m_div;
+wire [3:0] acc_n = {1'b0, acc} + {1'b0, m_num};
+wire       eol  = tick && hc == m_htot;
+wire       eof  = eol && vc == m_vtot;
+
+always @(posedge clk) begin
+	if (reset || eof) begin
+		case (scale)
+			3'd1:    begin m_div <= 5'd23; m_htot <= 9'd264; m_hs0 <= 9'd180; m_hs1 <= 9'd200;
+			               m_vtot <= 10'd261; m_vact <= 10'd192; m_vs0 <= 10'd218; m_vs1 <= 10'd221;
+			               m_num <= 3'd2; m_den <= 3'd3; m_top <= 7'd0; end
+			3'd2:    begin m_div <= 5'd27; m_htot <= 9'd226; m_hs0 <= 9'd163; m_hs1 <= 9'd180;
+			               m_vtot <= 10'd261; m_vact <= 10'd224; m_vs0 <= 10'd234; m_vs1 <= 10'd237;
+			               m_num <= 3'd4; m_den <= 3'd7; m_top <= 7'd0; end
+			3'd3:    begin m_div <= 5'd31; m_htot <= 9'd198; m_hs0 <= 9'd151; m_hs1 <= 9'd166;
+			               m_vtot <= 10'd261; m_vact <= 10'd240; m_vs0 <= 10'd242; m_vs1 <= 10'd245;
+			               m_num <= 3'd1; m_den <= 3'd2; m_top <= 7'd4; end
+			3'd4:    begin m_div <= 5'd11; m_htot <= 9'd264; m_hs0 <= 9'd175; m_hs1 <= 9'd207;
+			               m_vtot <= 10'd524; m_vact <= 10'd384; m_vs0 <= 10'd442; m_vs1 <= 10'd444;
+			               m_num <= 3'd1; m_den <= 3'd3; m_top <= 7'd0; end
+			3'd5:    begin m_div <= 5'd9; m_htot <= 9'd266; m_hs0 <= 9'd177; m_hs1 <= 9'd209;
+			               m_vtot <= 10'd624; m_vact <= 10'd512; m_vs0 <= 10'd556; m_vs1 <= 10'd560;
+			               m_num <= 3'd1; m_den <= 3'd4; m_top <= 7'd0; end
+			default: begin m_div <= 5'd15; m_htot <= 9'd397; m_hs0 <= 9'd239; m_hs1 <= 9'd268;
+			               m_vtot <= 10'd261; m_vact <= 10'd128; m_vs0 <= 10'd186; m_vs1 <= 10'd189;
+			               m_num <= 3'd1; m_den <= 3'd1; m_top <= 7'd0; end
+		endcase
+	end
+end
 
 always @(posedge clk) begin
 	if (reset) begin
-		div <= 5'd0;
-		hc  <= 9'd0;
-		vc  <= 9'd0;
+		div   <= 5'd0;
+		hc    <= 9'd0;
+		vc    <= 10'd0;
+		src_y <= 7'd0;
+		acc   <= 3'd0;
 	end else begin
 		div <= tick ? 5'd0 : div + 5'd1;
-		if (tick) begin
-			if (hc == H_TOTAL - 1) begin
-				hc <= 9'd0;
-				vc <= (vc == V_TOTAL - 1) ? 9'd0 : vc + 9'd1;
+		if (eof) begin
+			hc    <= 9'd0;
+			vc    <= 10'd0;
+			src_y <= n_top;
+			acc   <= 3'd0;
+		end else if (eol) begin
+			hc <= 9'd0;
+			vc <= vc + 10'd1;
+			// the next source row once den lines have shown num rows' worth
+			if (acc_n >= {1'b0, m_den}) begin
+				acc   <= acc_n[2:0] - m_den;
+				src_y <= src_y + 7'd1;
 			end else begin
-				hc <= hc + 9'd1;
+				acc   <= acc_n[2:0];
 			end
+		end else if (tick) begin
+			hc <= hc + 9'd1;
 		end
 	end
 end
 
-wire vbl_start = tick && hc == H_TOTAL - 1 && vc == 9'd127;
+wire act_v = vc < m_vact;
+wire vbl_start = eol && vc == m_vact - 10'd1;
 
 // ---------------------------------------------------------------- state
 
@@ -231,7 +294,7 @@ end
 // dots at the even offsets of the box's border, clockwise from the top
 // middle: ring position 0-7
 wire [8:0] sp_dx = hc - {2'd0, spin_x};
-wire [8:0] sp_dy = vc - {2'd0, spin_y};
+wire [8:0] sp_dy = {2'd0, src_y} - {2'd0, spin_y};
 reg  [3:0] sp_k;      // 8: no dot here
 always @* begin
 	case ({sp_dx[2:0], sp_dy[2:0]})
@@ -246,7 +309,7 @@ always @* begin
 		default: sp_k = 4'd8;
 	endcase
 end
-wire       sp_dot = spin_on && sp_dx < 9'd5 && sp_dy < 9'd5 && !sp_k[3];
+wire       sp_dot = spin_on && act_v && sp_dx < 9'd5 && sp_dy < 9'd5 && !sp_k[3];
 wire [2:0] sp_age = spin_t[4:2] - sp_k[2:0];
 wire [23:0] sp_rgb = sp_age == 3'd0 ? 24'hfff1e8 : sp_age == 3'd1 ? 24'hc2c3c7 :
                      sp_age == 3'd2 ? 24'h5f574f : 24'h1d2b53;
@@ -267,21 +330,22 @@ function [14:0] glyph(input [3:0] d);
 	endcase
 endfunction
 
-// box at (0,0)-(8,6): digits at x 1 and 5, y 1
-wire       ov_box   = show_fps && hc < 9'd9 && vc < 9'd7;
+// box at (0,0)-(8,6) of the rows shown: digits at x 1 and 5, y 1
+wire [6:0] ov_y     = src_y - m_top;
+wire       ov_box   = show_fps && act_v && hc < 9'd9 && ov_y < 7'd7;
 wire [3:0] ov_digit = hc < 9'd5 ? fps[7:4] : fps[3:0];
 wire [2:0] ov_col   = hc < 9'd5 ? hc[2:0] - 3'd1 : hc[2:0] - 3'd5;
-wire [2:0] ov_row   = vc[2:0] - 3'd1;
+wire [2:0] ov_row   = ov_y[2:0] - 3'd1;
 wire [3:0] ov_bit   = {1'b0, ov_row} + {ov_row, 1'b0} + {1'b0, ov_col};  // row * 3 + col
 wire [14:0] ov_g    = glyph(ov_digit);
-wire       ov_pix   = vc >= 9'd1 && vc <= 9'd5 && hc != 9'd0 && hc != 9'd4 && hc != 9'd8 &&
+wire       ov_pix   = ov_y >= 7'd1 && ov_y <= 7'd5 && hc != 9'd0 && hc != 9'd4 && hc != 9'd8 &&
                       ov_g[4'd14 - ov_bit];
 
 // ---------------------------------------------------------------- scanout
 
 // screen mode mapping (as p8_gfx::render mode_map)
 wire [6:0] x = hc[6:0];
-wire [6:0] y = vc[6:0];
+wire [6:0] y = src_y;
 reg  [6:0] sx, sy, xx, yy;
 wire [7:0] mode1 = mode + 8'd1;
 always @* begin
@@ -367,12 +431,12 @@ always @(posedge clk) begin
 	ce_pix <= tick;
 	if (tick) begin
 		hblank <= hc >= 9'd128;
-		vblank <= vc >= 9'd128;
-		hs     <= hc >= H_SYNC && hc < H_SYNC_END;
-		vs     <= vc >= V_SYNC && vc < V_SYNC_END;
+		vblank <= !act_v;
+		hs     <= hc >= m_hs0 && hc < m_hs1;
+		vs     <= vc >= m_vs0 && vc < m_vs1;
 		{r, g, b} <= ov_box ? (ov_pix ? 24'hfff1e8 : 24'h000000) :
 		             sp_dot ? sp_rgb :
-		             (hc < 9'd128 && vc < 9'd128) ? rgb : 24'd0;
+		             (hc < 9'd128 && act_v) ? rgb : 24'd0;
 	end
 end
 
