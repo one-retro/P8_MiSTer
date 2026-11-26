@@ -81,6 +81,28 @@ OSD options:
   sound stop while the OSD is shown.
 - **Mouse speed**: how fast the mouse pointer moves.
 
+### On a TV or CRT (analog video)
+
+With `vga_scaler=0` in `MiSTer.ini` the analog output (VGA, RGB,
+component, S-Video, composite) carries the core's own raster. At the
+default **CRT scale** of 1x that is a 128 x 128 picture in a 240-line
+frame: a small square in the middle of the screen. MiSTer's OSD sizes
+itself from the picture too, so at 1x its text comes out squeezed and
+hard to read (half height, and too fine for S-Video and composite).
+
+Set **CRT scale** once:
+
+- a TV or 15 kHz monitor: **2x (crop)** fills the screen (the top and
+  bottom 4 rows of the picture are cut), **1.75x** shows all of it with
+  a small border;
+- a VGA monitor: **3x 31kHz**, or **4x 37kHz** if it takes 800x600.
+
+The OSD is normal size from 1.5x up. At 1x, open it (F12) and go down
+to the 10th item, just below **Scandoubler Fx** (Down 9 times from
+**Load Cart**), then press Enter until it shows the scale you want; the
+core keeps the setting. With `vga_scaler=1` the analog output shows the
+HDMI scaler's picture instead, and this option does not matter.
+
 No SDRAM module is needed: the core uses 32 MiB of the HPS DDR3, and
 64 MiB more for the save state slots.
 
