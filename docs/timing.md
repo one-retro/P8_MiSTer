@@ -7,8 +7,9 @@ memory system of 2026-11-24 (D$ request with the miss and a write-back
 buffer, radix-4 divider, the table unit's lookup cache, performance
 counters; see the end), with `p8.fdiv` on the divider (that evening),
 with `p8.stv` (2026-11-25), with sspr's DDAs stepping in 16.16 through
-the divisor register (a divisor of 0 meaning 65536), and as built now
-(16.16 steps only, the circle without its repeated spans):
+the divisor register (a divisor of 0 meaning 65536), with 16.16 steps
+only and the circle without its repeated spans, and as built now (the
+CRT scale's per-mode video timing, 2026-11-26; seeds 1-6):
 
 | seed       | 1      | 2      | 3      | 4      | 5      | 6      | 7      | 8      | 9      | 10     | 11     |
 |------------|--------|--------|--------|--------|--------|--------|--------|--------|--------|--------|--------|
@@ -18,7 +19,8 @@ the divisor register (a divisor of 0 meaning 65536), and as built now
 | + p8.fdiv  | -0.507 | -0.089 | -0.213 | +0.207 | +0.364 | +0.183 | +0.287 | -0.385 | +0.181 | -0.099 | +0.189 |
 | + p8.stv   | +0.043 | -0.258 | -0.204 | +0.122 | +0.267 | +0.149 | -0.780 | +0.211 | +0.364 | +0.022 | +0.291 |
 | sspr 16.16 | -0.535 | -0.052 | -0.232 | -0.151 | -0.112 | +0.358 | +0.139 | -0.202 | -0.156 | -0.034 | +0.023 |
-| now        | -0.472 | -0.069 | +0.227 | +0.450 | -0.202 | -0.366 | +0.007 | -0.582 | -0.131 | +0.192 | -0.453 |
+| circle     | -0.472 | -0.069 | +0.227 | +0.450 | -0.202 | -0.366 | +0.007 | -0.582 | -0.131 | +0.192 | -0.453 |
+| now        | +0.087 | +0.216 | +0.339 | -0.127 | +0.164 | -0.189 |        |        |        |        |        |
 
 The timing work took the mean from -0.18 to +0.02 ns (7 seeds of 11
 passing instead of 4); the memory system gave back 0.07 ns of it (mean
@@ -32,8 +34,12 @@ showed up among the near-critical ones, though the worst stayed the
 CPU's), and neither keeping the divisor register with its zero test done
 when it is written (mean -0.17 ns over seeds 1-6) nor dropping it (16.16
 only, the RTL now: mean -0.13 ns, 4 of 11) won it back; the circle's
-fix, two spans fewer where dx = dy, is in both. The project builds with
-seed 4 (+0.450 ns setup, +0.246 ns hold, HDMI +0.471 ns). Check every
+fix, two spans fewer where dx = dy, is in both. The CRT scale (a mode
+table latched each frame, a line-repeat accumulator, the syncs from
+registers) costs nothing measurable: mean +0.08 ns over seeds 1-6
+against -0.07 ns for the RTL before it, 4 of 6 passing (the studio Mac
+at load 60-160: 4.9 hours a build). The project builds with seed 3
+(+0.339 ns setup, +0.246 ns hold, HDMI +0.549 ns setup). Check every
 clock in the timing summary: at seed 4 of the 2026-11-23 RTL the core
 clock passed but the framework's HDMI clock missed by 0.018 ns.
 
