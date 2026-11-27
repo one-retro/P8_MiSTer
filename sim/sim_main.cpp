@@ -168,7 +168,7 @@ int main(int argc, char** argv) {
 	uint64_t max_cycles = 2000000000ull;
 	bool hash = false, trace_pc = false, check_video = false, show_fps = false, blit_stats = false, blit_trace = false;
 	int scale = 0;   // CRT scale (p8_video): 0-5 = 1x, 1.5x, 1.75x, 2x, 3x, 4x
-	uint64_t blt_ops = 0, blt_cyc = 0;
+	uint64_t blt_ops = 0, blt_cyc = 0, blt_op_cyc = 0;
 	uint32_t buttons = 0;
 	int reset_at = 0;
 	uint64_t reset_cyc = 0;
@@ -428,7 +428,13 @@ int main(int argc, char** argv) {
 					       (unsigned)r->p8_soc__DOT__blit__DOT__r_srow, (unsigned)r->p8_soc__DOT__blit__DOT__r_scol,
 					       (unsigned)r->p8_soc__DOT__blit__DOT__r_tl[8]);
 			}
-			if (r->p8_soc__DOT__blt_busy) blt_cyc++;
+			if (r->p8_soc__DOT__blt_busy) { blt_cyc++; blt_op_cyc++; }
+			else if (blt_op_cyc) {
+				if (blit_trace)
+					printf("blt ln %x %x %x %x cycles %llu\n", (unsigned)r->p8_soc__DOT__blit__DOT__r_ln[0], (unsigned)r->p8_soc__DOT__blit__DOT__r_ln[1],
+					       (unsigned)r->p8_soc__DOT__blit__DOT__r_ln[2], (unsigned)r->p8_soc__DOT__blit__DOT__r_ln[3], (unsigned long long)blt_op_cyc);
+				blt_op_cyc = 0;
+			}
 		}
 		if (t->con_wr) {
 			char c = (char)t->con_data;

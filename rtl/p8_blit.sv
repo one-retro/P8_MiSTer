@@ -68,9 +68,12 @@ module p8_blit (
 	output     [31:0] wdat
 );
 
-localparam OP_BLIT = 4'd1, OP_FILL = 4'd2, OP_GLYPH = 4'd3, OP_SSPR = 4'd4, OP_MAP = 4'd5, OP_TLINE = 4'd6, OP_CIRC = 4'd7, OP_OVAL = 4'd8;
+localparam OP_BLIT = 4'd1, OP_FILL = 4'd2, OP_GLYPH = 4'd3, OP_SSPR = 4'd4, OP_MAP = 4'd5, OP_TLINE = 4'd6, OP_CIRC = 4'd7, OP_OVAL = 4'd8,
+           OP_LINE = 4'd9;
 
-assign id = {24'hb17e01, 8'hff};   // blit, fill, glyph, sspr, map, tline, circle, oval
+// magic in 31-16, features in 15-0: blit, fill, glyph, sspr, map, tline,
+// circle, oval, line
+assign id = {16'hb17e, 16'h01ff};
 
 // ---------------------------------------------------------------- registers
 
@@ -85,6 +88,7 @@ reg   [8:0] r_map1;           // map row: layers, draw tile 0
 reg  [31:0] r_tl [0:8];       // tline: TL0-8
 reg  [31:0] r_cr [0:2];       // circle: CR0-2
 reg  [31:0] r_ov [0:2];       // oval: OV0-2
+reg  [31:0] r_ln [0:3];       // line: LN0-3
 
 // MMIO writes are registered first: the CPU's M-stage registers only see
 // one load each (start and register writes happen a cycle later; status
@@ -99,7 +103,7 @@ always @(posedge clk) begin
 	wdata   <= wdata_in;
 end
 
-wire       start = mmio_wr && mreg == 10'h041 && wdata[3:0] != 4'd0 && wdata[3:0] <= OP_OVAL;
+wire       start = mmio_wr && mreg == 10'h041 && wdata[3:0] != 4'd0 && wdata[3:0] <= OP_LINE;
 
 integer ri;
 
@@ -119,7 +123,9 @@ always @(posedge clk) begin
 		for (ri = 0; ri < 9; ri = ri + 1) r_tl[ri] <= 32'd0;
 		for (ri = 0; ri < 3; ri = ri + 1) r_cr[ri] <= 32'd0;
 		for (ri = 0; ri < 3; ri = ri + 1) r_ov[ri] <= 32'd0;
+		for (ri = 0; ri < 4; ri = ri + 1) r_ln[ri] <= 32'd0;
 	end else if (mmio_wr) begin
+		if (mreg >= 10'h06f && mreg <= 10'h072) r_ln[mreg - 10'h06f] <= wdata;
 		if (mreg >= 10'h060 && mreg <= 10'h068) r_tl[mreg - 10'h060] <= wdata;
 		if (mreg >= 10'h069 && mreg <= 10'h06b) r_cr[mreg - 10'h069] <= wdata;
 		if (mreg >= 10'h06c && mreg <= 10'h06e) r_ov[mreg - 10'h06c] <= wdata;
@@ -319,6 +325,36 @@ wire [15:0] t_ma   = t_high ? t_p : 16'h1000 + {3'd0, t_p[12:0]};
 // sheet word of the pixel: row (y >> 13) & 7 of sprite ttile
 wire [13:0] t_sa   = {gbpage, 6'd0} + {3'd0, ttile[7:4], 7'd0} + {7'd0, tmy[15:13], 4'd0} + {10'd0, ttile[3:0]};
 wire  [3:0] t_pidx = 4'd15 - {2'd0, tnib[1:0]} - {trow, 2'b00};
+
+// line state: the minor coordinate's accumulator for this pixel and the
+// next (16.16; the next one's sum registered a pixel ahead), the major
+// coordinate, the last visible pixel's word. The tline counters and data
+// path do the rest: tcnt (pixels left - 1), tdread, the destination word
+// read at a word's first pixel, the merge, the write after its last.
+reg  [31:0] lacc, lacc_n;
+reg   [7:0] la;
+reg         lprev_v;
+reg  [13:0] lprev_wa;
+wire        l_ymaj = r_ln[2][16];
+wire  [7:0] l_cx0 = r_ln[3][7:0], l_cx1 = r_ln[3][15:8], l_cy0 = r_ln[3][23:16], l_cy1 = r_ln[3][31:24];
+// pixel (x, y) and the next one (16-bit, signed)
+wire [15:0] l_x  = l_ymaj ? lacc[31:16] : {8'd0, la};
+wire [15:0] l_y  = l_ymaj ? {8'd0, la} : lacc[31:16];
+wire  [7:0] l_an = la + 8'd1;
+wire [15:0] l_xn = l_ymaj ? lacc_n[31:16] : {8'd0, l_an};
+wire [15:0] l_yn = l_ymaj ? {8'd0, l_an} : lacc_n[31:16];
+// inside the clip rectangle (its bounds are 0..128: x, y then are too)
+function in_clip(input [15:0] x, input [15:0] y);
+	in_clip = x[15:8] == 8'd0 && y[15:8] == 8'd0 && x[7:0] >= l_cx0 && x[7:0] < l_cx1 && y[7:0] >= l_cy0 && y[7:0] < l_cy1;
+endfunction
+wire        l_in   = in_clip(l_x, l_y);
+wire        l_inn  = in_clip(l_xn, l_yn);
+wire [13:0] l_wa   = r_dst[13:0] + {l_y[6:0], 4'd0} + {10'd0, l_x[6:3]};
+wire [13:0] l_wan  = r_dst[13:0] + {l_yn[6:0], 4'd0} + {10'd0, l_xn[6:3]};
+wire        l_first = l_in && (!lprev_v || lprev_wa != l_wa);
+wire        l_last  = l_in && (tcnt == 8'd0 || !l_inn || l_wan != l_wa);
+wire  [3:0] l_k    = r_fkeep[32 * l_y[1:0] + 4 * l_x[2:0] +: 4];
+wire  [3:0] l_v    = r_fval[32 * l_y[1:0] + 4 * l_x[2:0] +: 4];
 // circle state: the walk (dx, dy, err), the step's visible spans (A, B:
 // rows cy -+ dy over cx -+ dx; C, D: rows cy -+ dx over cx -+ dy), their
 // rows and clipped ranges, and the span being filled
@@ -425,6 +461,7 @@ wire  [6:0] o_yend = oj ? oyb[1] : oyb[0];
 reg   [2:0] ti_fx, ti_nib;
 reg         ti_pbit, ti_drawn, ti_first, ti_last;
 reg  [13:0] ti_wa;
+reg   [7:0] ti_lkv;            // line: the pixel's keep and value nibbles
 
 always @(posedge clk) begin
 	if (reset) begin
@@ -458,6 +495,11 @@ always @(posedge clk) begin
 		tfirst    <= 1'b1;
 		tdread    <= 1'b0;
 		tcell_v   <= 1'b0;
+		if (wdata[3:0] == OP_LINE) tcnt <= r_ln[2][15:8];
+		lacc      <= r_ln[0];
+		lacc_n    <= r_ln[0] + r_ln[1];
+		la        <= r_ln[2][7:0];
+		lprev_v   <= 1'b0;
 		if (wdata[3:0] == OP_MAP) sub <= S_TILE;
 		osub      <= O_M1;
 		owalk     <= 1'b0;
@@ -532,6 +574,36 @@ always @(posedge clk) begin
 				end
 			end
 		endcase
+	end else if (run && op == OP_LINE) begin
+		ld_v   <= 1'b0;
+		p1_v   <= 1'b0;
+		i_v    <= 1'b1;
+		raddr  <= l_wa;
+		if (l_first && !tdread) begin
+			// the destination word, at its first pixel
+			i_kind <= K_TD;
+			tdread <= 1'b1;
+		end else begin
+			// the pixel (a clipped one too: the pipeline then drains as
+			// for tline; it leaves the word being assembled as it is)
+			i_kind   <= K_TS;
+			ti_nib   <= l_x[2:0];
+			ti_drawn <= 1'b1;
+			ti_first <= l_first;
+			ti_last  <= l_last;
+			ti_wa    <= l_wa;
+			ti_lkv   <= l_in ? {l_k, l_v} : 8'hf0;
+			lacc     <= lacc_n;
+			lacc_n   <= lacc_n + r_ln[1];
+			la       <= l_an;
+			tdread   <= 1'b0;
+			tcnt     <= tcnt - 8'd1;
+			if (l_in) begin
+				lprev_v  <= 1'b1;
+				lprev_wa <= l_wa;
+			end
+			if (tcnt == 8'd0) run <= 1'b0;
+		end
 	end else if (run && op == OP_TLINE) begin
 		ld_v   <= 1'b0;
 		p1_v   <= 1'b0;
@@ -983,6 +1055,7 @@ reg [31:0] win_a, win_b;      // window: {b, a}, a fetched first
 reg   [2:0] td_fx, td_nib;
 reg         td_pbit, td_drawn, td_first, td_last;
 reg  [13:0] td_wa;
+reg   [7:0] td_lkv;
 reg  [31:0] tdreg, tasm;
 always @(posedge clk) begin
 	td_fx    <= ti_fx;
@@ -992,6 +1065,7 @@ always @(posedge clk) begin
 	td_first <= ti_first;
 	td_last  <= ti_last;
 	td_wa    <= ti_wa;
+	td_lkv   <= ti_lkv;
 end
 wire        td_v    = d1_v && d1_kind == K_TS;
 // the pixel's colour is registered first (tp: RAM data and the nibble
@@ -1000,8 +1074,10 @@ reg   [3:0] tp_c;
 reg   [7:0] tp_oh;         // the pixel's nibble, one-hot (each merged bit is one LUT)
 reg         tp_v, tp_pbit, tp_drawn, tp_first, tp_last;
 reg  [13:0] tp_wa;
+reg   [7:0] tp_lkv;
 always @(posedge clk) begin
 	tp_v     <= !reset && td_v;
+	tp_lkv   <= td_lkv;
 	tp_c     <= rdata[4 * td_fx +: 4];
 	tp_oh    <= 8'd1 << td_nib;
 	tp_pbit  <= td_pbit;
@@ -1011,7 +1087,7 @@ always @(posedge clk) begin
 	tp_wa    <= td_wa;
 end
 wire  [7:0] tp_t    = tp_pbit ? r_gmask[8 * tp_c +: 8] : r_pal[8 * tp_c +: 8];
-wire  [7:0] tp_e    = tp_drawn ? tp_t : 8'hf0;
+wire  [7:0] tp_e    = op == OP_LINE ? tp_lkv : tp_drawn ? tp_t : 8'hf0;
 wire [31:0] tp_base = tp_first ? tdreg : tasm;
 reg  [31:0] tp_word;
 integer tk;
@@ -1027,7 +1103,7 @@ end
 // (sspr and tline share the registered write)
 always @(posedge clk) begin
 	if (p1_v) asm_w <= p1_word;
-	if (op == OP_TLINE) begin
+	if (op == OP_TLINE || op == OP_LINE) begin
 		wbuf   <= tp_word;
 		w_addr <= tp_wa;
 		w_v    <= !reset && tp_v && tp_last;

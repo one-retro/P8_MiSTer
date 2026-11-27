@@ -50,9 +50,9 @@ to address 0. Every download holds the CPU in reset and restarts it at 0.
 | 0x06c | SS_LO     | R/W | write: the low word of the beat to write; read: the low word of the beat read last (the load waits until the port is free) |
 | 0x070 | SS_HI     | R/W | write: writes the beat {SS_HI, SS_LO} at SS_ADDR, then SS_ADDR + 1 (ignored while the port is busy: read SS_LO first); read: the high word of the beat read last (waits likewise) |
 | 0x074 | SS_READ   | W   | reads the beat at SS_ADDR (into SS_LO / SS_HI), then SS_ADDR + 1 (ignored while busy) |
-| 0x100 | BLT_ID    | R   | blitter: `0xb17e01` in bits 31-8, feature bits in 7-0 (1 blit, 2 fill, 4 glyph, 8 sspr, 16 map, 32 tline, 64 circle, 128 oval); 0 = no blitter |
-| 0x104 | BLT_CTRL  | R/W | blitter: write an operation (bits 3-0: 1 blit, 2 fill, 3 glyph, 4 sspr, 5 map row, 6 tline, 7 circle, 8 oval) to start it; read: bit 0 busy |
-| 0x108 - 0x1bb | BLT_* | W | blitter operation registers (below) |
+| 0x100 | BLT_ID    | R   | blitter: `0xb17e` in bits 31-16, feature bits in 15-0 (1 blit, 2 fill, 4 glyph, 8 sspr, 16 map, 32 tline, 64 circle, 128 oval, 256 line); 0 = no blitter. The BIOS and its runtime come with the core: no older layouts |
+| 0x104 | BLT_CTRL  | R/W | blitter: write an operation (bits 3-0: 1 blit, 2 fill, 3 glyph, 4 sspr, 5 map row, 6 tline, 7 circle, 8 oval, 9 line) to start it; read: bit 0 busy |
+| 0x108 - 0x1cb | BLT_* | W | blitter operation registers (below) |
 | 0x200 | APU_ID    | R   | audio unit: `0x415055` ("APU") in bits 31-8, version in 7-0; 0 = no audio unit |
 | 0x204 - 0x21f | APU_* | R/W | audio unit registers (below) |
 
@@ -88,13 +88,15 @@ returns them from `stat(200)`-`stat(215)`.
 Fill cycles / fills is the DDR read latency plus the 4 beats and a cycle
 or two of the cache's own.
 
-## Blitter (0x100-0x1bb)
+## Blitter (0x100-0x1cb)
 
 `rtl/p8_blit.sv` draws into PICO-8 RAM in hardware: unscaled sprite
 blits (`spr`), `map` a row of tiles at a time (the blitter reads the
 tile numbers and, with layers, the sprite flags), scaled blits (`sspr`),
 horizontal and vertical `tline`s over maps of up to 256 x 256 tiles,
-filled circles (`circfill`: the midpoint walk and its spans), filled ovals
+lines that are not horizontal (`line` of 7 or more pixels: the walk of the
+software path with its division done by the runtime), filled circles
+(`circfill`: the midpoint walk and its spans), filled ovals
 (`ovalfill` of boxes up to 256 pixels: the exact rounding walks of the
 software path, kept as differences so they need only additions; the start
 values and stop limits come from a few products of the half axes), fills (`cls`,
@@ -130,7 +132,11 @@ destination word; busy ends 2 cycles after the walk or 5 after the last
 word read, whichever is later; an oval 3 cycles (the products) and 1 per
 walk, per step of a walk (about 0.35 of the box's width plus height in
 all) one cycle per move of the rounding and 5, the visible rows as for a
-circle, and 3 between the walks.
+circle, and 3 between the walks; a line one cycle, one per pixel and one
+per destination word it draws in, + 5 (+ 4 when its last pixel is
+clipped). `memcpy` and `memset` of 256 bytes or more are blits and fills
+of the byte rows (a copy when source and destination are a multiple of 64
+apart and do not overlap).
 
 | offset | name | meaning |
 |--------|------|---------|
@@ -157,6 +163,10 @@ circle, and 3 between the walks.
 | 0x1b0 | OV0 | oval: 15-0 / 31-16 x0 + x1 / y0 + y1 (the doubled centre, signed, after the camera); FKEEP / FVAL / DST as for a circle |
 | 0x1b4 | OV1 | oval: 7-0 / 15-8 max(x1 - x0, 2) / max(y1 - y0, 2) (< 256) |
 | 0x1b8 | OV2 | oval: clip rectangle (as CR2) |
+| 0x1bc | LN0 | line: the minor coordinate at the first pixel, signed 16.16 (the rounding's 0.5 included) |
+| 0x1c0 | LN1 | line: its step per pixel, signed 16.16 |
+| 0x1c4 | LN2 | line: 7-0 the first pixel's major coordinate, 15-8 pixels - 1, 16 y is the major axis; FKEEP / FVAL the ink (by y & 3 and x & 7), DST 13-0 the screen's first word |
+| 0x1c8 | LN3 | line: clip rectangle (as CR2); pixels outside it are skipped |
 
 The runtime keeps a bit-exact software model of the blitter (including
 the cycle counts above); the RTL regression compares the two.
