@@ -1,6 +1,6 @@
 # Verilator model of p8_soc. Needs verilator 5 (or `make docker`, which
 # builds inside the mister-p8-verilator image: see README.md).
-RTL := ../rtl/rv32_cpu.sv ../rtl/p8_bram.sv ../rtl/p8_icache.sv ../rtl/p8_dcache.sv ../rtl/p8_tunit.sv \
+RTL := ../rtl/rv32_cpu.sv ../rtl/p8_bram.sv ../rtl/p8_icache.sv ../rtl/p8_dcache.sv ../rtl/p8_tunit.sv ../rtl/p8_pix.sv \
        ../rtl/p8_ddr_arb.sv ../rtl/p8_loader.sv ../rtl/p8_video.sv ../rtl/p8_audio.sv ../rtl/p8_apu.sv \
        ../rtl/p8_blit.sv ../rtl/p8_soc.sv
 OBJ := obj_dir

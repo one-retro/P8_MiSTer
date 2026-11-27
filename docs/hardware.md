@@ -50,11 +50,29 @@ to address 0. Every download holds the CPU in reset and restarts it at 0.
 | 0x06c | SS_LO     | R/W | write: the low word of the beat to write; read: the low word of the beat read last (the load waits until the port is free) |
 | 0x070 | SS_HI     | R/W | write: writes the beat {SS_HI, SS_LO} at SS_ADDR, then SS_ADDR + 1 (ignored while the port is busy: read SS_LO first); read: the high word of the beat read last (waits likewise) |
 | 0x074 | SS_READ   | W   | reads the beat at SS_ADDR (into SS_LO / SS_HI), then SS_ADDR + 1 (ignored while busy) |
+| 0x078 | PIX_OFF   | W   | bit 0: `p8.pset` answers 1 (the runtime draws the pixel): set while the main chunk or `_init` runs, whose bound `pset` ends frames when their time is up |
 | 0x100 | BLT_ID    | R   | blitter: `0xb17e` in bits 31-16, feature bits in 15-0 (1 blit, 2 fill, 4 glyph, 8 sspr, 16 map, 32 tline, 64 circle, 128 oval, 256 line); 0 = no blitter. The BIOS and its runtime come with the core: no older layouts |
 | 0x104 | BLT_CTRL  | R/W | blitter: write an operation (bits 3-0: 1 blit, 2 fill, 3 glyph, 4 sspr, 5 map row, 6 tline, 7 circle, 8 oval, 9 line) to start it; read: bit 0 busy |
 | 0x108 - 0x1cb | BLT_* | W | blitter operation registers (below) |
 | 0x200 | APU_ID    | R   | audio unit: `0x415055` ("APU") in bits 31-8, version in 7-0; 0 = no audio unit |
 | 0x204 - 0x21f | APU_* | R/W | audio unit registers (below) |
+
+## Pixels (`p8.pset`, `p8.pget`)
+
+`rtl/p8_pix.sv` runs `p8.pset rd, x, y` and `p8.pget rd, x, y` (custom-0,
+funct3 0, funct7 2 / 3; `p8feat` 32): the pixel at (x >> 16, y >> 16)
+of 16.16 numbers, through the camera and the clip rectangle, on the
+screen 0x5f55 maps, as the runtime's plain path (mister_p8
+`p8_gfx::pset_plain` / `pget_plain`). pset draws the draw palette's
+colour of the pen 0x5f25 (compiled code stores a colour argument there
+first, as `pset` does) and answers 0, or 1 when the runtime must do it: a
+fill pattern (0x5f31-0x5f32, 0x5f33 bit 2), 0x5f34 bit 0, a bitplane mask
+other than 0 / 0xff, PIX_OFF. pget answers the colour << 16, or -1 outside
+the clip rectangle (0x5f36 decides there). The unit keeps its own copy of
+that draw state, written with PICO-8 RAM (the blitter's writes and the
+CPU's stores). In M: it waits for the blitter and a cycle after a write to
+0x5f00-0x5f7f, then 5 cycles (3 when pset is clipped or either defers);
+it reads the RAM copy the blitter reads (the vblank copy waits a cycle).
 
 ## Performance counters (CSRs 0xc10-0xc1f)
 
@@ -79,7 +97,7 @@ returns them from `stat(200)`-`stat(215)`.
 | 0xc18 | replays: a load or store not answered (D$ miss, PICO-8 RAM while the blitter owns it, MMIO) |
 | 0xc19 | ... of those, PICO-8 RAM accesses while the blitter owns it |
 | 0xc1a | load-use stall cycles (a load, MUL, Zbb, CSR or `p8.hfind` result read at once; not while a load or store ahead is replayed) |
-| 0xc1b | cycles M waits (`p8.hfind`, `p8.zline`, FENCE.I) |
+| 0xc1b | cycles M waits (`p8.hfind`, `p8.pset` / `p8.pget`, `p8.zline`, FENCE.I) |
 | 0xc1c | divider stall cycles |
 | 0xc1d | mispredicted branches (2 bubbles each) |
 | 0xc1e | JALR redirects (an offset JALR: 2 bubbles; a mispredicted target: 3) |

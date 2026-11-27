@@ -3,6 +3,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/rv32_cpu.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/p8_icache.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/p8_dcache.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/p8_tunit.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/p8_pix.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/p8_ddr_arb.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/p8_loader.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/p8_video.sv

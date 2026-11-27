@@ -53,6 +53,10 @@
 // - p8.hfind rd, rs1, rs2 (custom-0, funct3 0, funct7 0: a string key, 1: a
 //   number key): table lookup done by the memory system (p8_tunit); waits
 //   in M like a load. CSR 0x7c0 (p8heap) holds the heap arena base for it.
+// - p8.pset / p8.pget rd, rs1, rs2 (custom-0, funct3 0, funct7 2 / 3): the
+//   pixel at (rs1 >> 16, rs2 >> 16), done by the SoC (p8_pix) while the
+//   draw state is plain; rd 0 / the colour << 16, else 1 / -1. Like
+//   p8.hfind here (dm_pix instead of dm_hfind).
 // - beqi / bnei rs1, imm5, offset (BRANCH funct3 2 / 3): compare rs1 with
 //   the unsigned immediate in the rs2 field.
 // - p8.fdiv rd, rs1, rs2 (custom-0, funct3 2, funct7 0): the PICO-8
@@ -65,8 +69,8 @@
 //   8-byte value {tag, rs2} (a Lua value: tag word, then payload) at an
 //   8-byte aligned address in SDRAM, one D$ write.
 // - CSR 0x7c1 (p8feat, read-only) lists these extensions: 1 number-key
-//   p8.hfind, 2 beqi/bnei, 4 JALR prediction, 8 p8.fdiv, 16 p8.stv
-//   (earlier cores read 0).
+//   p8.hfind, 2 beqi/bnei, 4 JALR prediction, 8 p8.fdiv, 16 p8.stv,
+//   32 p8.pset / p8.pget (earlier cores read 0).
 // - p8.zline rs1 (custom-0, funct3 1): the D$ zeroes the 32-byte line at
 //   rs1 without reading memory; waits in M like a store.
 //
@@ -117,7 +121,8 @@ module rv32_cpu #(
 	output     [31:0] dm_wdata,
 	output            dm_fencei,
 	output            dm_hfind,    // M holds p8.hfind: table dm_addr, key dm_hkey
-	output            dm_hnum,     // ... of a number key
+	output            dm_hnum,     // ... of a number key; p8.pget (with dm_pix)
+	output            dm_pix,      // M holds p8.pset / p8.pget: x dm_addr, y dm_hkey
 	output            dm_zline,    // M holds p8.zline: line dm_addr
 	output            dm_stv,      // the store is p8.stv: tag dm_tag, then dm_wdata
 	output      [2:0] dm_tag,
@@ -179,7 +184,8 @@ reg        e_branch, e_jal, e_jalr, e_load, e_store, e_mul, e_div, e_fencei, e_p
 reg  [3:0] e_csrk;
 reg        e_hpm;          // a performance counter (e_imm[3:0])
 reg        e_csrf;
-reg        e_hnum;         // p8.hfind of a number key
+reg        e_hnum;         // p8.hfind of a number key; p8.pget
+reg        e_pix;          // p8.pset / p8.pget (with e_hfind)
 reg        e_fdv;          // p8.fdiv (e_div; e_f3 0: signed, the quotient)
 reg        e_stv;          // p8.stv (e_store, a word: e_f3 2), its tag
 reg  [2:0] e_tag;
@@ -208,7 +214,7 @@ reg        m_valid;
 reg [31:0] m_pc, m_result, m_addr, m_wdata, m_mul_a, m_mul_b, m_hkey, m_zb_b;
 reg  [3:0] m_be;
 reg  [4:0] m_rd;
-reg        m_wen, m_load, m_store, m_mul, m_fencei, m_hfind, m_hnum, m_zline, m_zbb, m_ldsel, m_dc, m_stv;
+reg        m_wen, m_load, m_store, m_mul, m_fencei, m_hfind, m_hnum, m_pix, m_zline, m_zbb, m_ldsel, m_dc, m_stv;
 reg  [2:0] m_tag;
 // load alignment, decoded in E from the size and the address's low bits
 // (early in its add): the byte for bits 7-0, bits 15-8 from the upper half
@@ -259,7 +265,8 @@ wire d_op     = opc == OP_OP;
 wire d_fencei = opc == OP_MISC && f3 == 3'd1;
 wire d_muldiv = d_op && di[31:25] == 7'b0000001;
 wire d_csr    = opc == OP_SYSTEM && f3[1:0] != 2'd0;
-wire d_hfind  = opc == OP_CUST0 && f3 == 3'd0 && di[31:26] == 6'd0;   // funct7 0 or 1
+// (funct7 0 or 1; p8.pset / p8.pget: 2 or 3, which take the same way)
+wire d_hfind  = opc == OP_CUST0 && f3 == 3'd0 && di[31:27] == 5'd0;
 wire d_zline  = opc == OP_CUST0 && f3 == 3'd1 && di[31:25] == 7'd0;
 wire d_fdiv   = opc == OP_CUST0 && f3 == 3'd2 && di[31:25] == 7'd0;
 wire d_stv    = opc == OP_CUST1;
@@ -338,8 +345,8 @@ function automatic [31:0] imm_of(input [31:0] x);
 			imm_of = {{19{x[31]}}, x[31], x[7], x[30:25], x[11:8], 1'b0};
 		else if (o == OP_STORE || o == OP_CUST1)   // and p8.stv
 			imm_of = {{20{x[31]}}, x[31:25], x[11:7]};
-		else if (o == OP_CUST0 && x[14:13] == 2'd0 && x[31:26] == 6'd0)
-			imm_of = 32'd0;   // p8.hfind, p8.zline
+		else if (o == OP_CUST0 && x[14:13] == 2'd0 && x[31:27] == 5'd0)
+			imm_of = 32'd0;   // p8.hfind, p8.pset / pget, p8.zline
 		else
 			imm_of = {{20{x[31]}}, x[31:20]};
 	end
@@ -695,6 +702,7 @@ always @(posedge clk) begin
 		e_csrf    <= e_csr && (e_f3[1:0] == 2'd1 || e_zimm != 5'd0) && e_imm[11:0] == di[31:20];
 		e_hfind   <= d_hfind;
 		e_hnum    <= di[25];
+		e_pix     <= di[26];
 		e_jp      <= d_jp;
 		e_ptgt    <= d_tgt23;
 		e_bimm    <= d_rs2;
@@ -841,7 +849,7 @@ always @(posedge clk) begin
 	pq_p8    <= dm_p8;
 	pq_sh    <= stall_h;
 	pq_kd    <= e_bk ^ e_bs;      // the prediction differs from the static rule
-	pm_q <= {m_valid && m_hfind && dm_done,
+	pm_q <= {m_valid && m_hfind && !m_pix && dm_done,
 	         (pq_jre && !rd_m) || pq_jmiss,
 	         bht_we && (!bht_agree ^ pq_kd) && !rd_m,
 	         e_div_stall, stall_m, pq_sh && !rd_m,
@@ -872,7 +880,7 @@ always @* begin
 		K_MISA:  csr_old = 32'h40001100;   // misa: RV32IM
 		K_MSCR:  csr_old = mscratch;
 		K_HEAP:  csr_old = p8heap;
-		K_FEAT:  csr_old = 32'd31;         // p8feat
+		K_FEAT:  csr_old = 32'd63;         // p8feat
 		default: csr_old = e_hpm ? pc_csr + {27'd0, pc_loc[e_imm[3:0]]} : 32'd0;
 	endcase
 	if (m_valid && e_csrf) csr_old = m_csr_v;
@@ -930,6 +938,7 @@ always @(posedge clk) begin
 		m_fencei <= e_fencei;
 		m_hfind  <= e_hfind;
 		m_hnum   <= e_hnum;
+		m_pix    <= e_pix;
 		m_jp     <= e_jalr && e_jp;
 		m_ptgt   <= e_ptgt;
 		m_zline  <= e_zline;
@@ -965,7 +974,8 @@ assign dm_wr     = m_valid && m_store;
 assign dm_be     = m_be;
 assign dm_wdata  = m_wdata;
 assign dm_fencei = m_valid && m_fencei;
-assign dm_hfind  = m_valid && m_hfind;
+assign dm_hfind  = m_valid && m_hfind && !m_pix;
+assign dm_pix    = m_valid && m_hfind && m_pix;
 assign dm_hnum   = m_hnum;
 assign dm_zline  = m_valid && m_zline;
 assign dm_stv    = m_stv;

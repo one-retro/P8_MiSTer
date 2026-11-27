@@ -119,7 +119,7 @@ wire        if_valid, if_adv, if_ren, if_reread;
 wire [28:0] if_pre0, if_pre1;
 wire [13:0] de_addr;
 wire [31:0] dm_addr, dm_wdata;
-wire        dm_rd, dm_wr, dm_fencei, dm_hfind, dm_hnum, dm_zline;
+wire        dm_rd, dm_wr, dm_fencei, dm_hfind, dm_hnum, dm_pix, dm_zline;
 wire [31:0] dm_hkey, p8heap;
 wire  [3:0] dm_be;
 wire        dm_stv;
@@ -148,11 +148,11 @@ rv32_cpu cpu (
 	.de_addr(de_addr), .ra_addr(cpu_raddr),
 	.dm_addr(dm_addr), .dm_rd(dm_rd), .dm_wr(dm_wr), .dm_be(dm_be),
 	.dm_wdata(dm_wdata), .dm_fencei(dm_fencei),
-	.dm_hfind(dm_hfind), .dm_hnum(dm_hnum), .dm_zline(dm_zline), .dm_stv(dm_stv), .dm_tag(dm_tag), .dm_hkey(dm_hkey), .p8heap(p8heap),
+	.dm_hfind(dm_hfind), .dm_hnum(dm_hnum), .dm_pix(dm_pix), .dm_zline(dm_zline), .dm_stv(dm_stv), .dm_tag(dm_tag), .dm_hkey(dm_hkey), .p8heap(p8heap),
 	.dm_rdata0(dm_rdata0), .dm_rdata1(dm_rdata1), .dm_rsel1(dm_rsel1),
 	.dm_pdata(p8_qc), .dm_mdata(mmio_q_r), .dm_p8(m_p8), .dm_mmio(!m_ddr && !m_p8),
 	.dm_ready(dm_ready), .dm_done(dm_done),
-	.dm_hres(tu_result),
+	.dm_hres(px_done ? px_result : tu_result),
 	.pm_ev({tu_pm, dc_pm, ic_pm})
 );
 
@@ -275,17 +275,36 @@ wire        blt_we;
 wire [13:0] blt_waddr;
 wire [31:0] blt_wdata;
 wire        p8_we     = dm_wr && m_p8 && !blt_hold;
-wire [13:0] p8_raddr  = blt_own ? blt_raddr : cp_addr;
+wire [13:0] p8_raddr  = blt_own ? blt_raddr : px_rd ? px_raddr : cp_addr;
+
+// p8.pset / p8.pget (p8_pix): while the CPU waits in M for it there are no
+// CPU stores and the blitter is idle; it takes the read port for a cycle
+// (the vblank copy waits) and the write port for one. It sees every write
+// (the blitter's and the CPU's) for its copy of the draw state.
+wire        px_rd, px_we, px_done;
+wire [13:0] px_raddr, px_waddr;
+wire  [3:0] px_be;
+wire [31:0] px_wdata, px_result;
+reg         pix_off;
+p8_pix pix (
+	.clk(clk), .reset(cpu_reset),
+	.start(dm_pix), .get(dm_hnum), .x(dm_addr), .y(dm_hkey), .hold(blt_hold), .off(pix_off),
+	.sn_we(blt_we || p8_we), .sn_wa(blt_we ? blt_waddr : dm_addr[15:2]), .sn_be(blt_we ? 4'hf : dm_be),
+	.sn_wd(blt_we ? blt_wdata : dm_wdata),
+	.rd(px_rd), .raddr(px_raddr), .rdata(p8_q),
+	.we(px_we), .waddr(px_waddr), .wbe(px_be), .wdata(px_wdata),
+	.done(px_done), .result(px_result)
+);
 
 genvar gi;
 // (the write port's select is kept once per copy: one would drive the
 // address of 128 RAM blocks)
 generate for (gi = 0; gi < 4; gi = gi + 1) begin : p8lane
-	(* keep = 1 *) wire        we_b = blt_we || (p8_we && dm_be[gi]);
-	(* keep = 1 *) wire [13:0] wa_b = blt_we ? blt_waddr : dm_addr[15:2];
-	(* keep = 1 *) wire        we_c = blt_we || (p8_we && dm_be[gi]);
-	(* keep = 1 *) wire [13:0] wa_c = blt_we ? blt_waddr : dm_addr[15:2];
-	wire  [7:0] wd = blt_we ? blt_wdata[gi*8 +: 8] : dm_wdata[gi*8 +: 8];
+	(* keep = 1 *) wire        we_b = blt_we || (p8_we && dm_be[gi]) || (px_we && px_be[gi]);
+	(* keep = 1 *) wire [13:0] wa_b = blt_we ? blt_waddr : px_we ? px_waddr : dm_addr[15:2];
+	(* keep = 1 *) wire        we_c = blt_we || (p8_we && dm_be[gi]) || (px_we && px_be[gi]);
+	(* keep = 1 *) wire [13:0] wa_c = blt_we ? blt_waddr : px_we ? px_waddr : dm_addr[15:2];
+	wire  [7:0] wd = blt_we ? blt_wdata[gi*8 +: 8] : px_we ? px_wdata[gi*8 +: 8] : dm_wdata[gi*8 +: 8];
 	p8_bram #(.AW(14), .DW(8)) ram (
 		.clk(clk), .re(1'b1), .raddr(p8_raddr), .rdata(p8_q[gi*8 +: 8]), .rdata_raw(p8_qr[gi*8 +: 8]),
 		.we(we_b), .waddr(wa_b), .wdata(wd)
@@ -378,6 +397,8 @@ always @(posedge clk) begin
 		sv_size    <= img_size;
 	end
 	if (mmio_wr && mreg == 10'h011) sd_lba <= dm_wdata;
+	if (reset) pix_off <= 1'b0;
+	else if (mmio_wr && mreg == 10'h01e) pix_off <= dm_wdata[0];
 	// the pause menu asked for from the OSD, until the firmware takes it
 	if (menu)                                     menu_req <= 1'b1;
 	else if (reset || (mmio_wr && mreg == 10'h007)) menu_req <= 1'b0;
@@ -488,7 +509,7 @@ end
 // cycle. dm_ready: loads and stores (late: D$ hit).
 reg zl_skip;
 always @(posedge clk) zl_skip <= !cpu_reset && dm_zline && !m_ddr && !zl_skip;
-always @* dm_done = tu_done || dc_zl_done || zl_skip || fence_st == 2'd3;
+always @* dm_done = tu_done || dc_zl_done || zl_skip || fence_st == 2'd3 || px_done;
 
 // MMIO loads: the register decode (mreg, a 10-bit compare) and its 32-bit
 // mux are kept off the load path into the CPU's W value. The first time a
@@ -532,7 +553,7 @@ end
 
 p8_video #(.CLK_HZ(CLK_HZ)) video (
 	.clk(clk), .reset(reset),
-	.cp_addr(cp_addr), .cp_req(cp_req), .cp_gnt(cp_req && !blt_own), .cp_rdata(p8_q),
+	.cp_addr(cp_addr), .cp_req(cp_req), .cp_gnt(cp_req && !blt_own && !px_rd), .cp_rdata(p8_q),
 	.present(mmio_wr && mreg == 10'h003), .show_fps(show_fps), .scale(scale), .vcount(vcount),
 	.spin_wr(mmio_wr && mreg == 10'h00c), .spin_data(dm_wdata[15:0]),
 	.ce_pix(ce_pix), .r(r), .g(g), .b(b), .hs(hs), .vs(vs), .hblank(hblank), .vblank(vblank)
