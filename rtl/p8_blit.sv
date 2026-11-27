@@ -125,7 +125,7 @@ always @(posedge clk) begin
 		for (ri = 0; ri < 3; ri = ri + 1) r_ov[ri] <= 32'd0;
 		for (ri = 0; ri < 4; ri = ri + 1) r_ln[ri] <= 32'd0;
 	end else if (mmio_wr) begin
-		if (mreg >= 10'h06f && mreg <= 10'h072) r_ln[mreg - 10'h06f] <= wdata;
+		if (mreg[9:2] == 8'h1c) r_ln[mreg[1:0]] <= wdata;
 		if (mreg >= 10'h060 && mreg <= 10'h068) r_tl[mreg - 10'h060] <= wdata;
 		if (mreg >= 10'h069 && mreg <= 10'h06b) r_cr[mreg - 10'h069] <= wdata;
 		if (mreg >= 10'h06c && mreg <= 10'h06e) r_ov[mreg - 10'h06c] <= wdata;
@@ -326,33 +326,32 @@ wire [15:0] t_ma   = t_high ? t_p : 16'h1000 + {3'd0, t_p[12:0]};
 wire [13:0] t_sa   = {gbpage, 6'd0} + {3'd0, ttile[7:4], 7'd0} + {7'd0, tmy[15:13], 4'd0} + {10'd0, ttile[3:0]};
 wire  [3:0] t_pidx = 4'd15 - {2'd0, tnib[1:0]} - {trow, 2'b00};
 
-// line state: the minor coordinate's accumulator for this pixel and the
-// next (16.16; the next one's sum registered a pixel ahead), the major
-// coordinate, the last visible pixel's word. The tline counters and data
-// path do the rest: tcnt (pixels left - 1), tdread, the destination word
-// read at a word's first pixel, the merge, the write after its last.
+// line state: this pixel's minor coordinate (16.16 accumulator), major
+// coordinate, destination word and whether it is inside the clip, and the
+// next pixel's position (its word and clip test from registers: lacc_n,
+// la_n), the last visible pixel's word. A first cycle (lprime) only steps
+// to the first pixel. The tline counters and data path do the rest: tcnt
+// (pixels left - 1), tdread, the destination word read at a word's first
+// pixel, the merge, the write after its last.
 reg  [31:0] lacc, lacc_n;
-reg   [7:0] la;
+reg   [7:0] la, la_n;
+reg  [13:0] lwa;
+reg         lin, lprime;
 reg         lprev_v;
 reg  [13:0] lprev_wa;
 wire        l_ymaj = r_ln[2][16];
 wire  [7:0] l_cx0 = r_ln[3][7:0], l_cx1 = r_ln[3][15:8], l_cy0 = r_ln[3][23:16], l_cy1 = r_ln[3][31:24];
-// pixel (x, y) and the next one (16-bit, signed)
+// this pixel (x, y) and the next one (16-bit, signed)
 wire [15:0] l_x  = l_ymaj ? lacc[31:16] : {8'd0, la};
 wire [15:0] l_y  = l_ymaj ? {8'd0, la} : lacc[31:16];
-wire  [7:0] l_an = la + 8'd1;
-wire [15:0] l_xn = l_ymaj ? lacc_n[31:16] : {8'd0, l_an};
-wire [15:0] l_yn = l_ymaj ? {8'd0, l_an} : lacc_n[31:16];
+wire [15:0] l_xn = l_ymaj ? lacc_n[31:16] : {8'd0, la_n};
+wire [15:0] l_yn = l_ymaj ? {8'd0, la_n} : lacc_n[31:16];
 // inside the clip rectangle (its bounds are 0..128: x, y then are too)
-function in_clip(input [15:0] x, input [15:0] y);
-	in_clip = x[15:8] == 8'd0 && y[15:8] == 8'd0 && x[7:0] >= l_cx0 && x[7:0] < l_cx1 && y[7:0] >= l_cy0 && y[7:0] < l_cy1;
-endfunction
-wire        l_in   = in_clip(l_x, l_y);
-wire        l_inn  = in_clip(l_xn, l_yn);
-wire [13:0] l_wa   = r_dst[13:0] + {l_y[6:0], 4'd0} + {10'd0, l_x[6:3]};
+wire        l_inn  = l_xn[15:8] == 8'd0 && l_yn[15:8] == 8'd0 && l_xn[7:0] >= l_cx0 && l_xn[7:0] < l_cx1
+                     && l_yn[7:0] >= l_cy0 && l_yn[7:0] < l_cy1;
 wire [13:0] l_wan  = r_dst[13:0] + {l_yn[6:0], 4'd0} + {10'd0, l_xn[6:3]};
-wire        l_first = l_in && (!lprev_v || lprev_wa != l_wa);
-wire        l_last  = l_in && (tcnt == 8'd0 || !l_inn || l_wan != l_wa);
+wire        l_first = lin && (!lprev_v || lprev_wa != lwa);
+wire        l_last  = lin && (tcnt == 8'd0 || !l_inn || l_wan != lwa);
 wire  [3:0] l_k    = r_fkeep[32 * l_y[1:0] + 4 * l_x[2:0] +: 4];
 wire  [3:0] l_v    = r_fval[32 * l_y[1:0] + 4 * l_x[2:0] +: 4];
 // circle state: the walk (dx, dy, err), the step's visible spans (A, B:
@@ -496,9 +495,9 @@ always @(posedge clk) begin
 		tdread    <= 1'b0;
 		tcell_v   <= 1'b0;
 		if (wdata[3:0] == OP_LINE) tcnt <= r_ln[2][15:8];
-		lacc      <= r_ln[0];
-		lacc_n    <= r_ln[0] + r_ln[1];
-		la        <= r_ln[2][7:0];
+		lacc_n    <= r_ln[0];
+		la_n      <= r_ln[2][7:0];
+		lprime    <= 1'b1;
 		lprev_v   <= 1'b0;
 		if (wdata[3:0] == OP_MAP) sub <= S_TILE;
 		osub      <= O_M1;
@@ -577,9 +576,19 @@ always @(posedge clk) begin
 	end else if (run && op == OP_LINE) begin
 		ld_v   <= 1'b0;
 		p1_v   <= 1'b0;
-		i_v    <= 1'b1;
-		raddr  <= l_wa;
-		if (l_first && !tdread) begin
+		i_v    <= !lprime;
+		raddr  <= lwa;
+		if (lprime) begin
+			// to the first pixel
+			i_kind <= K_NONE;
+			lprime <= 1'b0;
+			lacc   <= lacc_n;
+			lacc_n <= lacc_n + r_ln[1];
+			la     <= la_n;
+			la_n   <= la_n + 8'd1;
+			lwa    <= l_wan;
+			lin    <= l_inn;
+		end else if (l_first && !tdread) begin
 			// the destination word, at its first pixel
 			i_kind <= K_TD;
 			tdread <= 1'b1;
@@ -591,16 +600,19 @@ always @(posedge clk) begin
 			ti_drawn <= 1'b1;
 			ti_first <= l_first;
 			ti_last  <= l_last;
-			ti_wa    <= l_wa;
-			ti_lkv   <= l_in ? {l_k, l_v} : 8'hf0;
+			ti_wa    <= lwa;
+			ti_lkv   <= lin ? {l_k, l_v} : 8'hf0;
 			lacc     <= lacc_n;
 			lacc_n   <= lacc_n + r_ln[1];
-			la       <= l_an;
+			la       <= la_n;
+			la_n     <= la_n + 8'd1;
+			lwa      <= l_wan;
+			lin      <= l_inn;
 			tdread   <= 1'b0;
 			tcnt     <= tcnt - 8'd1;
-			if (l_in) begin
+			if (lin) begin
 				lprev_v  <= 1'b1;
-				lprev_wa <= l_wa;
+				lprev_wa <= lwa;
 			end
 			if (tcnt == 8'd0) run <= 1'b0;
 		end
