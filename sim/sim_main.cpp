@@ -18,6 +18,7 @@
 //                              are done: index 1 Load Cart, 2 Load Compiled Cart)
 //
 // The image is downloaded as boot.rom (index 0): the program at address 0.
+// At exit it prints audio-drops N: samples written to a full audio FIFO.
 
 #include <cstdint>
 #include <cstdio>
@@ -169,6 +170,7 @@ int main(int argc, char** argv) {
 	bool hash = false, trace_pc = false, check_video = false, show_fps = false, blit_stats = false, blit_trace = false;
 	int scale = 0;   // CRT scale (p8_video): 0-5 = 1x, 1.5x, 1.75x, 2x, 3x, 4x
 	uint64_t blt_ops = 0, blt_cyc = 0, blt_op_cyc = 0;
+	uint64_t audio_drops = 0;
 	uint32_t buttons = 0;
 	int reset_at = 0;
 	uint64_t reset_cyc = 0;
@@ -413,6 +415,9 @@ int main(int argc, char** argv) {
 		if (acc >= 100000000) { acc -= 100000000; samples.push_back((int16_t)t->audio); }
 		{
 			auto& r = t->rootp;
+			// samples written to a full audio FIFO (p8_audio drops them)
+			if ((r->p8_soc__DOT__au_cpu_wr || r->p8_soc__DOT__apu_push)
+			    && ((r->p8_soc__DOT__snd__DOT__wp + 1) & 0x7ff) == r->p8_soc__DOT__snd__DOT__rp) audio_drops++;
 			if (r->p8_soc__DOT__mmio_wr && r->p8_soc__DOT__mreg == 2) cat = r->p8_soc__DOT__dm_wdata & 3;
 			if (nframes >= 2) cat_cyc[cat]++;
 			// blitter: operations started and cycles busy
@@ -514,6 +519,7 @@ int main(int argc, char** argv) {
 				fprintf(stderr, "video: pixel %d,%d is %06x, want %06x\n", i % 128, i / 128, got[i], want[i]);
 		printf("video %s (%d pixels differ)\n", video_bad ? "MISMATCH" : "ok", video_bad);
 	}
+	printf("audio-drops %llu\n", (unsigned long long)audio_drops);
 	if (wav) {
 		FILE* f = fopen(wav, "wb");
 		uint32_t n = samples.size() * 2;
