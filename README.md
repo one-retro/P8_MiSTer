@@ -136,7 +136,7 @@ the DDR3 port clock); the video is a 59.94 Hz raster at 15.7, 31.5 or
 Quartus Prime Lite 17.0.2 and Verilator run in Docker:
 
 ```sh
-make          # the core: output_files/p8.rbf (scripts/quartus.sh runs Quartus)
+make          # the core: output_files/p8.rbf when a source changed (scripts/quartus.sh runs Quartus)
 make test     # the CPU self-tests on the Verilator model
 make clean
 ```
@@ -176,15 +176,19 @@ orphan `db` branch. The database id (`p8`) and its URL never change:
 Downloader tracks installed files by them.
 
 ```sh
-make release VERSION=1.1 RBF=P8_20261130.rbf BIOS=boot.rom NOTES=notes.md BIOS_REPO=../mister_p8 DRY=1
+make release VERSION=1.1 DRY=1   # build and check, publish nothing
+make release VERSION=1.1         # then tag, push and publish
 ```
 
-checks the release (a clean `main` with no new commits on origin, a new
-tag, a core named as it installs, a BIOS whose version is `1.1.x` and was
-built from a clean tree) and says what it would do; without `DRY=1` it asks,
-then tags `HEAD` as `v1.1`, pushes `main` and the tag, and creates the
-release, which runs the workflow. `BIOS_REPO` also tags the commit the BIOS
-was built from in that checkout.
+builds what is out of date: the core (`dist/P8_<date>.rbf`, the date of the
+last commit to its sources, refused if any clock fails timing) and the BIOS
+(`dist/boot.rom`, from the mister_p8 checkout in `MISTER_P8`, default
+`../mister_p8`). It then checks the release with `scripts/release.sh`: a
+clean `main` with nothing new on origin, a new tag, and a BIOS whose version
+is `1.1.x` and was built from a clean tree. Without `DRY=1` it asks, then tags
+`HEAD` and the BIOS's commit in mister_p8 as `v1.1`, pushes `main` and the
+tags, and creates the release with `docs/release-notes-1.1.md` as its text,
+which runs the workflow.
 
 ## License
 

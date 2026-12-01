@@ -1,17 +1,67 @@
 # P8 core. Quartus and Verilator run in Docker (see README.md).
 #
-#   make          the core: output_files/p8.rbf
+#   make          the core: output_files/p8.rbf, compiled again when a source changes
+#   make core     the core as released: dist/P8_<date>.rbf, if it meets timing
+#   make bios     the BIOS from a mister_p8 checkout (MISTER_P8): dist/boot.rom
 #   make sim      the Verilator model: sim/obj_dir/Vp8_soc
 #   make test     RV32IM and Zbb self-tests on the model
 #   make splash   a new rtl/splash.hex into the last compile, without a new fit
-#   make clean    remove Quartus and Verilator output
-#   make release VERSION=1.1 RBF=P8_YYYYMMDD.rbf BIOS=boot.rom NOTES=notes.md [BIOS_REPO=../mister_p8] [DRY=1]
-#                 tag, push and publish a release (scripts/release.sh)
+#   make release VERSION=1.1 [DRY=1]
+#                 tag, push and publish v1.1 with the core, the BIOS and
+#                 docs/release-notes-1.1.md (scripts/release.sh); DRY=1 only checks
+#   make clean    remove Quartus, Verilator and dist output
 
 SIM_IMAGE := mister-p8-verilator
+QUARTUS := scripts/quartus.sh .
+# the BIOS is not part of this repository: it is built in its own
+MISTER_P8 ?= ../mister_p8
 
-rbf:
-	scripts/quartus.sh . quartus_sh --flow compile p8
+CORE_TOP := p8.qpf p8.qsf p8.sdc p8.srf p8.sv files.qip
+CORE_SRC := $(CORE_TOP) $(shell git ls-files rtl sys)
+# the released core's date is its sources' last commit, so the same sources
+# always give the same name
+DATE := $(shell git log -1 --format=%cd --date=format:%Y%m%d -- $(CORE_TOP) rtl sys)
+CORE := dist/P8_$(DATE).rbf
+BIOS := dist/boot.rom
+NOTES = docs/release-notes-$(VERSION).md
+
+ifneq ($(filter release,$(MAKECMDGOALS)),)
+ifeq ($(VERSION),)
+$(error make release needs VERSION, e.g. make release VERSION=1.1)
+endif
+endif
+
+.DELETE_ON_ERROR:
+
+rbf: output_files/p8.rbf
+
+core: $(CORE)
+
+bios: $(BIOS)
+
+# Step by step rather than quartus_sh --flow compile, whose parallel
+# synthesis crashes or hangs under Rosetta (Docker on Apple Silicon). The
+# flow would run sys/build_id.tcl (build_id.v) first; the steps don't.
+output_files/p8.rbf: $(CORE_SRC)
+	$(QUARTUS) quartus_sh -t sys/build_id.tcl compile p8 p8
+	$(QUARTUS) quartus_map --parallel=1 --read_settings_files=on --write_settings_files=off p8 -c p8
+	$(QUARTUS) quartus_fit --read_settings_files=off --write_settings_files=off p8 -c p8
+	$(QUARTUS) quartus_asm --read_settings_files=off --write_settings_files=off p8 -c p8
+	$(QUARTUS) quartus_sta p8 -c p8
+
+$(CORE): output_files/p8.rbf | dist
+	scripts/check-timing.sh output_files/p8.sta.rpt
+	cp $< $@
+
+# cargo knows whether the BIOS needs building again, so this always asks it
+$(BIOS): FORCE | dist
+	$(MISTER_P8)/scripts/build-bios.sh $(abspath $@)
+
+dist:
+	mkdir -p $@
+
+release: $(CORE) $(BIOS) $(NOTES)
+	scripts/release.sh $(if $(DRY),-n) $(VERSION) $^ $(MISTER_P8)
 
 sim-image:
 	docker build -q -t $(SIM_IMAGE) sim > /dev/null
@@ -25,13 +75,13 @@ test: sim-image
 splash:
 	scripts/update-splash.sh
 
-release:
-	scripts/release.sh $(if $(DRY),-n) "$(VERSION)" "$(RBF)" "$(BIOS)" "$(NOTES)" $(BIOS_REPO)
-
 # Quartus runs as root in its container, so its output is removed there too
 clean:
 	$(MAKE) -C sim clean
-	scripts/quartus.sh . rm -rf db incremental_db output_files greybox_tmp hc_output simulation \
+	$(QUARTUS) rm -rf db incremental_db output_files greybox_tmp hc_output simulation \
 		build_id.v c5_pin_model_dump.txt PLLJ_PLLSPE_INFO.txt jtag.cdf
+	rm -rf dist
 
-.PHONY: rbf sim-image sim test splash release clean
+FORCE:
+
+.PHONY: rbf core bios release sim-image sim test splash clean FORCE
