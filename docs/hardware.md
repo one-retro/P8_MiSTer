@@ -221,8 +221,10 @@ divisions rounding to 0):
   - volume 0: the phase advances by INC, nothing else changes;
   - a wave table (VOICE 21; PICO-8's waveform instruments): 64 samples a
     cycle, `i` = phase bits 23-18, `f` = bits 17-6, `x = ((t[i] << 12) +
-    (t[i+1] - t[i]) * f) * 336 >> 12` (`t[64]` is `t[0]`), sample `x * vol
-    >> 9` clamped to 16 bits; the phase advances by INC (8 + 3 cycles);
+    (t[i+1] - t[i]) * f) * 336 >> 12` (`t[64]` is `t[0]`); with detune
+    (VOICE 7) plus half the `x` of the same table at the detune phase, which
+    advances by INC2; sample `x * vol >> 9` clamped to 16 bits; the phase
+    advances by INC (8 + 3 cycles, 16 + 3 with detune);
   - wave 6 (noise): a 32-bit xorshift (`r ^= r << 13; r ^= r >> 17; r ^=
     r << 5`, one generator for all channels) gives `white = r >> 15`
     (signed); pitched: `s += (white - s) * a >> 12`, sample `(s * g >> 8) *

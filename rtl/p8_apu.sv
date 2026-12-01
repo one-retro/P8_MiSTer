@@ -24,8 +24,9 @@
 //   7 ACC   R: the next sample READ took; W: advance
 //
 // A wave table voice: 64 samples a cycle, i = phase 23-18, f = phase 17-6,
-// x = ((t[i] << 12) + (t[i+1] - t[i]) * f) * 336 >> 12, then the volume as
-// any wave (PICO-8's waveform instruments).
+// x = ((t[i] << 12) + (t[i+1] - t[i]) * f) * 336 >> 12, with detune plus
+// half the x of the detune phase, then the volume as any wave (PICO-8's
+// waveform instruments).
 //
 // RUN n: the channel's oscillator and effects for n samples, added to the
 // accumulator (32 samples). PUSH n: accumulator samples 0..n-1, clamped,
@@ -136,7 +137,7 @@ wire [2:0] v_wave  = e_voice[2:0];
 wire [2:0] v_wave2 = e_voice[5:3];
 wire       v_buzz  = e_voice[6];
 wire       v_table = e_voice[21];
-wire       v_dt    = e_voice[7] && v_wave != 3'd6 && !v_table;
+wire       v_dt    = e_voice[7] && (v_wave != 3'd6 || v_table);
 wire       v_nz    = v_wave == 3'd6 && !v_table;    // noise
 wire [1:0] v_noise = e_voice[9:8];
 wire [8:0] v_vol   = e_voice[18:10];
@@ -463,7 +464,7 @@ always @(posedge clk) begin
 			second <= 1'b1;
 			ep <= ph2;
 			ew <= v_wave2;
-			st <= S_E1;
+			st <= v_table ? S_T1 : S_E1;
 		end else st <= S_MX1;
 	end
 	S_MX1: begin
