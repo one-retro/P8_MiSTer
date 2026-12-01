@@ -40,14 +40,21 @@ core: $(CORE)
 bios: $(BIOS)
 
 # Step by step rather than quartus_sh --flow compile, whose parallel
-# synthesis crashes or hangs under Rosetta (Docker on Apple Silicon). The
-# flow would run sys/build_id.tcl (build_id.v) first; the steps don't.
-output_files/p8.rbf: $(CORE_SRC)
-	$(QUARTUS) quartus_sh -t sys/build_id.tcl compile p8 p8
+# synthesis crashes or hangs under Rosetta (Docker on Apple Silicon)
+output_files/p8.rbf: $(CORE_SRC) build_id.v
 	$(QUARTUS) quartus_map --parallel=1 --read_settings_files=on --write_settings_files=off p8 -c p8
+	$(QUARTUS) quartus_cdb --read_settings_files=off --write_settings_files=off p8 -c p8 --merge=on
 	$(QUARTUS) quartus_fit --read_settings_files=off --write_settings_files=off p8 -c p8
 	$(QUARTUS) quartus_asm --read_settings_files=off --write_settings_files=off p8 -c p8
 	$(QUARTUS) quartus_sta p8 -c p8
+
+# The date the core reports (BUILD_DATE): its sources' last commit, as in
+# its name, rather than the day it is compiled (the flow's sys/build_id.tcl),
+# so the same sources compile to the same core. Written only when it
+# changes; Quartus in Docker leaves it owned by root, hence rm.
+BUILD_ID := `define BUILD_DATE "$(patsubst 20%,%,$(DATE))"
+build_id.v: FORCE
+	@[ "$$(cat $@ 2>/dev/null)" = '$(BUILD_ID)' ] || { rm -f $@; printf '%s' '$(BUILD_ID)' > $@; }
 
 $(CORE): output_files/p8.rbf | dist
 	scripts/check-timing.sh output_files/p8.sta.rpt
