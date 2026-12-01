@@ -175,6 +175,17 @@ Publishing one runs `.github/workflows/db.yml`, which hashes both with
 orphan `db` branch. The database id (`p8`) and its URL never change:
 Downloader tracks installed files by them.
 
+```sh
+make release VERSION=1.1 RBF=P8_20261130.rbf BIOS=boot.rom NOTES=notes.md BIOS_REPO=../mister_p8 DRY=1
+```
+
+checks the release (a clean `main` with no new commits on origin, a new
+tag, a core named as it installs, a BIOS whose version is `1.1.x` and was
+built from a clean tree) and says what it would do; without `DRY=1` it asks,
+then tags `HEAD` as `v1.1`, pushes `main` and the tag, and creates the
+release, which runs the workflow. `BIOS_REPO` also tags the commit the BIOS
+was built from in that checkout.
+
 ## License
 
 `sys/` is the MiSTer framework from
