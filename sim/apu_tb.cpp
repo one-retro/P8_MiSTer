@@ -4,7 +4,8 @@
 //
 // Trace lines: `op CTRL INC INC2 VOICE NOISE FX CYCLES` (hex, CYCLES
 // decimal: from its start to the start of the next queued operation), then
-// `s SAMPLE` per sample it pushes; `r SAMPLE` an ACC read, `n` an ACC write.
+// `s SAMPLE` per sample it pushes; `r SAMPLE` an ACC read, `n` an ACC write,
+// `t WORD` a wave table write (hex; written idle, as the firmware does).
 //
 // usage: Vp8_apu TRACE [--stream]
 //   default: one operation at a time (waits until the unit is idle), checks
@@ -109,6 +110,11 @@ int main(int argc, char **argv) {
 		} else if (line[0] == 'n') {
 			while (busy()) tick();
 			write(7, 0);
+		} else if (line[0] == 't') {
+			unsigned w;
+			sscanf(line, "t %x", &w);
+			while (busy()) tick();
+			write(0, w);
 		}
 	}
 	progress = cyc;

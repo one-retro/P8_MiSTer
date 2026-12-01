@@ -496,7 +496,7 @@ always @* begin
 		10'h01c: mmio_q = ss_q[63:32];
 		10'h040: mmio_q = blt_id;
 		10'h041: mmio_q = {31'd0, blt_busy};
-		10'h080: mmio_q = 32'h41505501;            // audio unit: "APU", version 1
+		10'h080: mmio_q = 32'h41505502;            // audio unit: "APU", version 2 (wave tables)
 		10'h081: mmio_q = {30'd0, apu_status};
 		10'h087: mmio_q = {16'd0, apu_acc};
 		default: mmio_q = 32'd0;

@@ -202,11 +202,11 @@ write in the same cycle goes first).
 
 | offset | name | meaning |
 |---|---|---|
-| 0x200 | ID    | R: `0x415055` << 8 \| version (1) |
+| 0x200 | ID    | R: `0x415055` << 8 \| version (2); W: a pair of wave table samples: 15-0 two signed bytes (the even one low), 20-16 the pair, 23-21 the table (takes effect at once, not queued: write it while the unit is idle) |
 | 0x204 | CTRL  | W: queue an operation: 4-0 samples - 1, 9-8 op (0 RUN, 1 PUSH, 2 READ, 3 RESET), with INC..FX as they are now; R: bit 0 busy (an operation queued, running, or being written), bit 1 the queue is full (253 entries waiting) |
 | 0x208 | INC   | oscillator phase step per sample (one cycle = 1 << 24) |
 | 0x20c | INC2  | the detune wave's phase step |
-| 0x210 | VOICE | 2-0 wave, 5-3 detune wave, 6 buzz, 7 detune, 9-8 noise kind (0 pitched, 1 white, 2 brown), 18-10 volume (0-256), 19 the channel's second oscillator, 20 voice on |
+| 0x210 | VOICE | 2-0 wave, 5-3 detune wave, 6 buzz, 7 detune, 9-8 noise kind (0 pitched, 1 white, 2 brown), 18-10 volume (0-256), 19 the channel's second oscillator, 20 voice on, 21 wave table 2-0 instead of a waveform |
 | 0x214 | NOISE | pitched noise: 12-0 lowpass coefficient `a` (Q12), 27-16 gain `g` (Q8) |
 | 0x218 | FX    | 5-0 effects (1 reverb 1, 2 reverb 2, 4 dampen 1, 8 dampen 2, 16 distort, 32 distort high), 6 effects on, 9-8 channel, 17-10 / 20-18 dampen 1 coefficient `a` (Q8) / shift `g`, 28-21 / 31-29 dampen 2 |
 | 0x21c | ACC   | R: the next sample READ took; W: advance to the one after it (it is there 2 cycles later) |
@@ -219,6 +219,10 @@ divisions rounding to 0):
   picks the second; each keeps its phase, its detune wave's phase and its
   noise state `s`) makes a sample per step, with `t` = phase bits 23-8:
   - volume 0: the phase advances by INC, nothing else changes;
+  - a wave table (VOICE 21; PICO-8's waveform instruments): 64 samples a
+    cycle, `i` = phase bits 23-18, `f` = bits 17-6, `x = ((t[i] << 12) +
+    (t[i+1] - t[i]) * f) * 336 >> 12` (`t[64]` is `t[0]`), sample `x * vol
+    >> 9` clamped to 16 bits; the phase advances by INC (8 + 3 cycles);
   - wave 6 (noise): a 32-bit xorshift (`r ^= r << 13; r ^= r >> 17; r ^=
     r << 5`, one generator for all channels) gives `white = r >> 15`
     (signed); pitched: `s += (white - s) * a >> 12`, sample `(s * g >> 8) *

@@ -4,7 +4,9 @@
 // block by block; this module executes them one sample step at a time.
 //
 // Registers (MMIO 0x200-0x21f, word `wreg`):
-//   0 ID    R: "APU" << 8 | version (decoded in p8_soc)
+//   0 ID    R: "APU" << 8 | version (decoded in p8_soc); W: a pair of wave
+//           table samples: 15-0 two signed bytes (the even one low), 20-16
+//           the pair, 23-21 the table (at once, not queued: write it idle)
 //   1 CTRL  W: queue an operation with the registers below: 4-0 samples
 //              - 1, 9-8 op (0 RUN, 1 PUSH, 2 READ, 3 RESET)
 //           R: bit 0 busy, bit 1 the queue is full
@@ -12,13 +14,18 @@
 //   3 INC2  the detune wave's phase step
 //   4 VOICE 2-0 wave, 5-3 detune wave, 6 buzz, 7 detune, 9-8 noise kind
 //           (0 pitched, 1 white, 2 brown), 18-10 volume (0-256), 19 the
-//           channel's second oscillator, 20 voice on
+//           channel's second oscillator, 20 voice on, 21 wave table 2-0
+//           instead of a waveform
 //   5 NOISE pitched noise: 12-0 lowpass coefficient (Q12), 27-16 gain (Q8)
 //   6 FX    5-0 effects (reverb 1, reverb 2, dampen 1, dampen 2, distort,
 //           distort high), 6 effects on, 9-8 channel, 17-10 / 20-18 dampen
 //           1 lowpass coefficient (Q8) / shift of the rest kept (0: none),
 //           28-21 / 31-29 dampen 2
 //   7 ACC   R: the next sample READ took; W: advance
+//
+// A wave table voice: 64 samples a cycle, i = phase 23-18, f = phase 17-6,
+// x = ((t[i] << 12) + (t[i+1] - t[i]) * f) * 336 >> 12, then the volume as
+// any wave (PICO-8's waveform instruments).
 //
 // RUN n: the channel's oscillator and effects for n samples, added to the
 // accumulator (32 samples). PUSH n: accumulator samples 0..n-1, clamped,
@@ -72,17 +79,18 @@ always @(posedge clk) begin
 	wdata_q <= wdata;
 end
 wire ctrl_wr = w_q && wreg_q == 3'd1;
+wire tab_wr  = w_q && wreg_q == 3'd0;
 wire acc_wr  = w_q && wreg_q == 3'd7;
 
 reg [31:0] r_inc, r_inc2;
-reg [20:0] r_voice;
+reg [21:0] r_voice;
 reg [27:0] r_noise;
 reg [31:0] r_fx;
 always @(posedge clk) begin
 	if (w_q) case (wreg_q)
 		3'd2: r_inc   <= wdata_q;
 		3'd3: r_inc2  <= wdata_q;
-		3'd4: r_voice <= wdata_q[20:0];
+		3'd4: r_voice <= wdata_q[21:0];
 		3'd5: r_noise <= wdata_q[27:0];
 		3'd6: r_fx    <= wdata_q;
 		default: ;
@@ -91,7 +99,7 @@ end
 
 // ---------------------------------------------------------------- queue
 
-localparam QW = 10 + 32 + 32 + 21 + 28 + 32;
+localparam QW = 10 + 32 + 32 + 22 + 28 + 32;
 reg  [7:0] q_wp, q_rp;
 wire [QW-1:0] q_rdata;
 p8_bram #(.AW(8), .DW(QW), .BYPASS(0)) queue (
@@ -111,7 +119,8 @@ localparam [5:0]
 	S_F1 = 6'd18, S_F2 = 6'd19, S_F3 = 6'd20, S_F4 = 6'd21, S_F5 = 6'd22, S_F6 = 6'd23,
 	S_F7 = 6'd24, S_F8 = 6'd25, S_F9 = 6'd26, S_F10 = 6'd27, S_F11 = 6'd28, S_F12 = 6'd29,
 	S_A1 = 6'd30, S_WB = 6'd31,
-	S_P1 = 6'd32, S_P2 = 6'd33, S_R1 = 6'd34, S_R2 = 6'd35, S_RST = 6'd36, S_E6B = 6'd37, S_SETUP2 = 6'd38, S_F6B = 6'd39, S_F9B = 6'd40;
+	S_P1 = 6'd32, S_P2 = 6'd33, S_R1 = 6'd34, S_R2 = 6'd35, S_RST = 6'd36, S_E6B = 6'd37, S_SETUP2 = 6'd38, S_F6B = 6'd39, S_F9B = 6'd40,
+	S_T1 = 6'd41, S_T2 = 6'd42, S_T3 = 6'd43;
 
 reg  [5:0] st;
 reg [12:0] cnt;               // sample (k) / RESET counter
@@ -119,14 +128,16 @@ reg [12:0] cnt;               // sample (k) / RESET counter
 // the operation being executed
 reg  [9:0] e_ctrl;
 reg [31:0] e_inc, e_inc2;
-reg [20:0] e_voice;
+reg [21:0] e_voice;
 reg [27:0] e_noise;
 reg [31:0] e_fx;
 wire [4:0] e_last  = e_ctrl[4:0];
 wire [2:0] v_wave  = e_voice[2:0];
 wire [2:0] v_wave2 = e_voice[5:3];
 wire       v_buzz  = e_voice[6];
-wire       v_dt    = e_voice[7] && v_wave != 3'd6;
+wire       v_table = e_voice[21];
+wire       v_dt    = e_voice[7] && v_wave != 3'd6 && !v_table;
+wire       v_nz    = v_wave == 3'd6 && !v_table;    // noise
 wire [1:0] v_noise = e_voice[9:8];
 wire [8:0] v_vol   = e_voice[18:10];
 wire       v_on    = e_voice[20];
@@ -176,6 +187,15 @@ reg  [15:0] l_wd;
 p8_bram #(.AW(12), .DW(16), .BYPASS(0)) line (
 	.clk(clk), .re(1'b1), .raddr(l_ra), .rdata(), .rdata_raw(l_q),
 	.we(l_we), .waddr(l_wa), .wdata(l_wd)
+);
+
+// wave tables: 8 x 32 pairs of signed samples (the even one low)
+wire  [7:0] t_ra;
+wire [15:0] t_q;
+wire        t_we = tab_wr || (st == S_RST && cnt < 13'd256);
+p8_bram #(.AW(8), .DW(16), .BYPASS(0)) tables (
+	.clk(clk), .re(1'b1), .raddr(t_ra), .rdata(), .rdata_raw(t_q),
+	.we(t_we), .waddr(tab_wr ? wdata_q[23:16] : cnt[7:0]), .wdata(tab_wr ? wdata_q[15:0] : 16'd0)
 );
 
 // accumulator
@@ -253,7 +273,14 @@ reg signed [15:0] li;
 reg signed [31:0] fout;        // to the accumulator
 
 localparam [2:0] PM_Q = 3'd0, PM_TILT = 3'd1, PM_TILT3 = 3'd2, PM_SAW = 3'd3,
-                 PM_SUB64 = 3'd4, PM_ADD32 = 3'd5, PM_NOISE = 3'd6;
+                 PM_SUB64 = 3'd4, PM_ADD32 = 3'd5, PM_NOISE = 3'd6, PM_TAB = 3'd7;
+
+// wave table: sample i = phase 23-18 (read in T1, from its pair) and i + 1
+// (read in T2); t0 the first
+wire [5:0] ti  = ep[23:18];
+wire [5:0] ti1 = ti + 6'd1;
+assign t_ra = {v_wave, st == S_T1 ? ti[5:1] : ti1[5:1]};
+reg signed [7:0] t0;
 
 function automatic signed [20:0] abs21(input signed [21:0] x);
 	abs21 = x < 0 ? -x : x;
@@ -305,7 +332,7 @@ always @(posedge clk) begin
 		ep <= ph;
 		ew <= v_wave;
 		xs <= 24'sd0;
-		if (osc_on) st <= v_wave == 3'd6 ? S_N1 : S_E1;
+		if (osc_on) st <= v_table ? S_T1 : v_nz ? S_N1 : S_E1;
 		else begin
 			if (v_on) ph <= ph + e_inc;
 			st <= fx_on ? S_F1 : S_A1;
@@ -376,6 +403,17 @@ always @(posedge clk) begin
 		endcase
 		st <= S_E6;
 	end
+	S_T1: st <= S_T2;
+	S_T2: begin
+		t0 <= ti[0] ? t_q[15:8] : t_q[7:0];
+		st <= S_T3;
+	end
+	S_T3: begin
+		m1 <= $signed(ti1[0] ? t_q[15:8] : t_q[7:0]) - t0;
+		c1 <= {5'd0, ep[17:6]}; s1 <= 5'd0;
+		pm <= PM_TAB; c2 <= 17'd336; s2 <= 5'd12;
+		st <= S_E6;
+	end
 	S_N1: begin
 		rng_n <= xorshift(rng);
 		st <= S_N2;
@@ -405,6 +443,7 @@ always @(posedge clk) begin
 		PM_SAW:   m2 <= q1 - (sawoff ? 25'sd5571 : 25'sd0);
 		PM_SUB64: m2 <= q1 - 25'sd65536;
 		PM_ADD32: m2 <= q1 + 25'sd32768;
+		PM_TAB:   m2 <= $signed({{5{t0[7]}}, t0, 12'd0}) + q1;
 		PM_NOISE: begin
 			m2    <= v_noise == 2'd1 ? q1 : s + q1;
 			s_new <= v_noise == 2'd1 ? q1 : s + q1;
@@ -436,10 +475,10 @@ always @(posedge clk) begin
 		st <= S_MX3;
 	end
 	S_MX3: begin
-		xs <= v_wave == 3'd6 ? prodv >>> 9 : clamp16(prodv >>> 9);
+		xs <= v_nz ? prodv >>> 9 : clamp16(prodv >>> 9);
 		ph <= ph + e_inc;
 		if (v_dt) ph2 <= ph2 + e_inc2;
-		if (v_wave == 3'd6) begin s <= s_new; rng <= rng_n; end
+		if (v_nz) begin s <= s_new; rng <= rng_n; end
 		st <= fx_on ? S_F1 : S_A1;
 	end
 	// effects: the line at pos (4 ticks back) is read in F1, at jpos (2
