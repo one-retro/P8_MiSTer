@@ -154,7 +154,9 @@ only the assembler, keeping the placement and timing.
 The Verilator model covers `p8_soc` (everything except the MiSTer
 framework) with a DDR3 model (latency and random wait states), the HPS
 downloads (`--image` as `boot.rom`, `--download FRAME:INDEX:FILE` as the
-OSD's), and video/audio capture. `sim/obj_dir/apu/Vp8_apu` runs the audio
+OSD's; `--carts DIR` answers the BIOS's requests for the carts a cart
+`load()`s or `reload()`s from with downloads from `DIR`), and video/audio
+capture. `sim/obj_dir/apu/Vp8_apu` runs the audio
 unit alone on a trace of operations and checks its samples and cycles
 (`sim/apu_tb.cpp`).
 
@@ -162,6 +164,7 @@ unit alone on a trace of operations and checks its samples and cycles
 make sim      # the mister-p8-verilator image (Verilator 5, clang/lld), sim/obj_dir/Vp8_soc and apu/Vp8_apu
 make test     # RV32IM and Zbb self-tests (sim/cpu-tests.sh)
 sim/obj_dir/Vp8_soc --image boot.rom --download 3:1:cart.p8 --frames 300 --ppm out.ppm
+sim/obj_dir/Vp8_soc --image boot.rom --download 3:1:carts/game.p8 --carts carts --frames 300   # a multi-cart game
 ```
 
 ## Releases and the Downloader database

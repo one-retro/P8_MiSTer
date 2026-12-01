@@ -16,6 +16,9 @@
 //                              created on the first write, written back at exit)
 //                [--download FRAME:INDEX:FILE]... (an OSD download once FRAME frames
 //                              are done: index 1 Load Cart, 2 Load Compiled Cart)
+//                [--carts DIR] (answer the BIOS's requests for carts, its console
+//                              lines "bios: load() asks for ..." and "bios: reload()
+//                              asks for ...", with downloads from DIR, as a user would)
 //
 // The image is downloaded as boot.rom (index 0): the program at address 0.
 // At exit it prints audio-drops N: samples written to a full audio FIFO.
@@ -27,6 +30,7 @@
 #include <algorithm>
 #include <string>
 #include <vector>
+#include <dirent.h>
 
 #include "Vp8_soc.h"
 #include "Vp8_soc___024root.h"
@@ -114,7 +118,78 @@ struct Download {
 	int phase = 0;   // 0 = idle, 1 = start, 2 = sending, 3 = end
 	int delay = 0;
 	int frame = 0;   // starts once this many frames are done
+	std::string path;
+	bool reload_data = false;   // a cart reload() reads (not one that asks)
 };
+
+// The BIOS's console line asking for a cart (`bios: load() asks for
+// "NAME"`, `bios: reload() asks for Some("NAME"), got ...`, `bios: reload()
+// asks for None, got ...`): false if it is none; else the name ("" for the
+// cart that reads others again) and whether a load() asks.
+static bool cart_request(const std::string& line, std::string& name, bool& is_load) {
+	if (line.compare(0, 6, "bios: ") != 0) return false;
+	size_t p = line.find("asks for ");
+	if (p == std::string::npos) return false;
+	is_load = line.compare(0, 12, "bios: load()") == 0;
+	name.clear();
+	std::string rest = line.substr(p + 9);
+	if (rest.compare(0, 4, "None") == 0) return true;
+	size_t q = rest.find('"');
+	if (q == std::string::npos) return false;
+	for (size_t i = q + 1; i < rest.size(); i++) {
+		if (rest[i] == '"') return true;
+		if (rest[i] == '\\' && i + 1 < rest.size()) i++;
+		name += rest[i];
+	}
+	return false;
+}
+
+// The cart file in `dir` that a load() of `name` means, as the core's
+// bundles match names (p8_core::bundle): the same name (x.p8, #x,
+// x.p8.png), else for a name without a version the highest version
+// (#game -> game-11.p8.png). A .p8c is taken over a .p8 / .p8.png.
+static std::string find_cart(const std::string& dir, const std::string& name) {
+	auto lower = [](std::string s) { for (auto& c : s) c = tolower((unsigned char)c); return s; };
+	auto ends = [](const std::string& s, const char* e) { size_t n = strlen(e); return s.size() >= n && s.compare(s.size() - n, n, e) == 0; };
+	auto stem = [&](std::string s) {
+		size_t p = s.find_last_of("/\\");
+		if (p != std::string::npos) s = s.substr(p + 1);
+		if (!s.empty() && s[0] == '#') s = s.substr(1);
+		s = lower(s);
+		for (bool more = true; more;) {
+			more = false;
+			for (const char* e : {".png", ".p8", ".rom", ".p8c", ".lua"})
+				if (ends(s, e)) { s.resize(s.size() - strlen(e)); more = true; break; }
+		}
+		return s;
+	};
+	auto digits = [](const std::string& v) { return !v.empty() && v.find_first_not_of("0123456789") == std::string::npos; };
+	std::string want = stem(name);
+	size_t d = want.rfind('-');
+	bool versioned = d != std::string::npos && digits(want.substr(d + 1));
+	std::string best;
+	unsigned long long best_rank = 0;
+	bool best_p8c = false, found = false;
+	DIR* dp = opendir(dir.c_str());
+	if (!dp) return "";
+	while (dirent* e = readdir(dp)) {
+		std::string f = lower(e->d_name);
+		if (!(ends(f, ".p8") || ends(f, ".png") || ends(f, ".p8c"))) continue;
+		std::string s = stem(f);
+		unsigned long long rank;
+		// the same name ranks above every version
+		if (s == want) rank = ~0ull;
+		else if (!versioned && s.size() > want.size() + 1 && s.compare(0, want.size(), want) == 0 && s[want.size()] == '-'
+		         && digits(s.substr(want.size() + 1))) rank = strtoull(s.c_str() + want.size() + 1, 0, 10);
+		else continue;
+		bool p8c = ends(f, ".p8c");
+		if (!found || rank > best_rank || (rank == best_rank && p8c && !best_p8c)) {
+			found = true; best_rank = rank; best_p8c = p8c; best = dir + "/" + e->d_name;
+		}
+	}
+	closedir(dp);
+	return best;
+}
 
 static const uint32_t PAL[32] = {
 	0x000000, 0x1d2b53, 0x7e2553, 0x008751, 0xab5236, 0x5f574f, 0xc2c3c7, 0xfff1e8,
@@ -183,6 +258,7 @@ int main(int argc, char** argv) {
 	struct InputEv { int frame; bool mouse; int dx, dy, btn, wheel, key; };
 	std::vector<InputEv> inputs;
 	std::vector<Download> later;   // --download
+	const char* carts_dir = 0;     // --carts
 	int ss_save_at = -1, ss_load_at = -1, ss_slot = 0;
 	uint64_t next_input = 0;
 	Ddr ddr;
@@ -242,9 +318,11 @@ int main(int argc, char** argv) {
 			Download d;
 			d.frame = atoi(v.substr(0, c1).c_str());
 			d.index = atoi(v.substr(c1 + 1, c2 - c1 - 1).c_str());
-			d.data = read_file(v.substr(c2 + 1).c_str());
+			d.path = v.substr(c2 + 1);
+			d.data = read_file(d.path.c_str());
 			later.push_back(d);
 		}
+		else if (a == "--carts") carts_dir = next();
 		else if (a[0] == '+') ;
 		else { fprintf(stderr, "unknown argument %s\n", a.c_str()); return 2; }
 	}
@@ -262,6 +340,7 @@ int main(int argc, char** argv) {
 	dls.push_back({read_file(image), 0});
 	for (auto& d : later) dls.push_back(d);
 	size_t cur = 0;
+	std::string asker;   // the cart that asks for others (reload() wants it again)
 
 	Vp8_soc* t = new Vp8_soc;
 	t->clk = 0;
@@ -358,6 +437,7 @@ int main(int argc, char** argv) {
 				if (--d.delay <= 0) {
 					t->ioctl_download = 0;
 					fprintf(stderr, "[%llu] downloaded index %d (%zu bytes)\n", (unsigned long long)cyc, d.index, d.data.size());
+					if (d.index != 0 && !d.reload_data) asker = d.path;
 					cur++;
 				}
 				break;
@@ -443,7 +523,30 @@ int main(int argc, char** argv) {
 		}
 		if (t->con_wr) {
 			char c = (char)t->con_data;
-			if (c == '\n') { printf("console: %s\n", con.c_str()); con.clear(); }
+			if (c == '\n') {
+				printf("console: %s\n", con.c_str());
+				std::string name;
+				bool is_load;
+				if (carts_dir && cart_request(con, name, is_load)) {
+					std::string f = name.empty() ? asker : find_cart(carts_dir, name);
+					if (f.empty()) fprintf(stderr, "[%llu] %s: no such cart in %s\n", (unsigned long long)cyc, con.c_str(), carts_dir);
+					else {
+						fprintf(stderr, "[%llu] %s: downloading %s\n", (unsigned long long)cyc, con.c_str(), f.c_str());
+						Download d;
+						d.path = f;
+						d.data = read_file(f.c_str());
+						// index 1 Load Cart (.p8, .p8.png), 2 Load Compiled Cart
+						bool src = d.data.size() >= 4 && memcmp(d.data.data(), "\x89PNG", 4) == 0;
+						for (size_t i = 0; !src && i + 16 <= d.data.size() && i < 64; i++) src = memcmp(&d.data[i], "pico-8 cartridge", 16) == 0;
+						d.index = src ? 1 : 2;
+						d.reload_data = !is_load && !name.empty();
+						// next, before the --download ones still to come
+						size_t at = cur + (cur < dls.size() && dls[cur].phase != 0);
+						dls.insert(dls.begin() + std::min(at, dls.size()), d);
+					}
+				}
+				con.clear();
+			}
 			else con += c;
 		}
 		if (t->frame_wr) {
