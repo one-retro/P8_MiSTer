@@ -232,25 +232,28 @@ divisions rounding to 0):
     (white - s) >> 4`, sample `s * 4 * vol >> 9`; the phase advances by INC;
   - other waves: the wave at the phase, plus with detune half (`>> 1`) the
     detune wave at its phase (which advances by INC2), times the volume `>>
-    9`, clamped to 16 bits; the phase advances by INC. The waves (the
-    `_buzz` variant where it differs; `tilt(a, up, down)` is `t * up >> 14 -
-    65536` below `a`, else `(65536 - t) * down - 65536`):
-    - 0 triangle: `tri = |4t - 131072| - 65536`, `tri >> 1`; buzz `(3 tri -
-      tilt(57344, 37449, 16)) >> 3`
-    - 1 tilted saw: `tilt(58982, 36409, 20) >> 1`; buzz `tilt(63898, 33608,
-      80) >> 1`
-    - 2 saw: `r = t` as signed 16 bits, `r * 42795 >> 16`; buzz first `r = (r
-      * 54395 >> 16) - (5571 if 32768 < phase bits 24-8 < 98304)`
-    - 3 square: `16384` while `t < 32768` (buzz 26214), else `-16384`
-    - 4 pulse: likewise with 21845 (buzz 16712)
+    9`, clamped to 16 bits; the phase advances by INC. The waves (as
+    recorded from PICO-8 0.2.7, whose are 63/64 as high: the firmware's
+    volumes carry that; the `_buzz` variant where it differs; `tilt(t, a,
+    up, down)` is `t * up >> 14 - 65536` below `a`, else `(65536 - t) *
+    down - 65536`):
+    - 0 triangle: `tri = |4t - 131072| - 65536`, `tri >> 1`; buzz `(3 tri +
+      tilt(t ^ 32768, 57344, 37449, 16)) >> 3`
+    - 1 tilted saw: `tilt(t, 57344, 37449, 16) >> 1`; buzz `tilt(t, 61440,
+      34953, 32) >> 1`
+    - 2 saw: `t` as signed 16 bits `* 43691 >> 16`; buzz `(t >> 1) - 5342`
+      while `t < 32768`, else `((t - 32768) * 26030 >> 16) - 18175`
+    - 3 square: `16384` while `t < 32768` (buzz 26624), else `-16384`
+    - 4 pulse: likewise with 20480 (buzz 14336)
     - 5 organ: `r = 196608 - |24t - 393216|` while `t < 32768`, else `65536
-      - |16t - 786432|`; buzz: below 32768 `r = 2r + 196608`, then `r * 3277
-      >> 14 - 65536` if `r > -122880`, else `r + 32768`; above, `r + 32768`;
-      then `r * 7282 >> 16`
-    - 6, 7 phaser: `k = |2 * (phase bits 30-15) - 65536|`, `u = (t + (k >> 1))
-      & 0xffff`, `r = |4u - 131072| - |8t - 262144|`; buzz adds `24576 -
-      |f1 - 32768| - |(phase bits 21-7) - 16384|` with `f1` = phase bits
-      22-7 with bit 15 flipped; then `r * 5461 >> 15`
+      - |16t - 786432|`; buzz: below 32768 `(r * 7282 >> 14) - 19136`,
+      above `r + 40960`; then `r * 7282 >> 16`
+    - 7 phaser: `u` = bits 23-8 of the detune phase (which advances by INC2:
+      the firmware gives it 127/128 of the pitch), `r = |4u - 131072| - |8t
+      - 262144| + 65536`; buzz adds `24576 - |f1 - 32768| - |(phase bits
+      21-7) - 16384|` with `f1` = phase bits 22-7 with bit 15 flipped; then
+      `r * 5461 >> 15`; it takes no detune (VOICE 7). As the detune wave of
+      another wave, `u = t`.
 
   With FX 6 the sample (0 without a voice) goes through the effects, per
   channel: `v = x`, plus half of the sample written 366 samples ago with

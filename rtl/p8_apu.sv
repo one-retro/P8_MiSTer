@@ -137,7 +137,10 @@ wire [2:0] v_wave  = e_voice[2:0];
 wire [2:0] v_wave2 = e_voice[5:3];
 wire       v_buzz  = e_voice[6];
 wire       v_table = e_voice[21];
-wire       v_dt    = e_voice[7] && (v_wave != 3'd6 || v_table);
+// detune: not on noise or the phaser (whose second triangle has the
+// detune phase)
+wire       v_dt    = e_voice[7] && (v_table || v_wave != 3'd6 && v_wave != 3'd7);
+wire       v_ph    = v_wave == 3'd7 && !v_table;
 wire       v_nz    = v_wave == 3'd6 && !v_table;    // noise
 wire [1:0] v_noise = e_voice[9:8];
 wire [8:0] v_vol   = e_voice[18:10];
@@ -234,8 +237,10 @@ reg         [2:0] ew;          // its wave
 reg               second;      // evaluating the detune wave
 wire       [15:0] tw = ep[23:8];
 reg        [15:0] et;
-reg signed [20:0] a_tri, a_org, a_8t, a_k, a_f1, a_f2;
-reg               sawoff, lt32, lt_a, lt_sq;
+reg signed [20:0] a_tri, a_org, a_8t, a_f1, a_f2;
+reg               lt32, lt_a, lt_sq;
+reg        [15:0] tt;          // the tilt's phase (triangle buzz: half a cycle on)
+reg signed [17:0] addk;        // PM_ADDK's constant
 reg        [16:0] dn;
 // E2
 reg signed [20:0] w_tri, org_r, phb;
@@ -243,10 +248,8 @@ reg        [15:0] u;
 reg signed [23:0] dnm;
 // E3
 reg signed [20:0] a_u;
-reg signed [22:0] orb;
 // E4
 reg signed [22:0] ph_r;
-reg               orb_gt;
 // E5 / N2: first multiply's operands and what follows it
 reg signed [23:0] m1;
 reg        [16:0] c1;
@@ -273,8 +276,10 @@ reg signed [29:0] dp;          // dampen: difference times coefficient
 reg signed [15:0] li;
 reg signed [31:0] fout;        // to the accumulator
 
-localparam [2:0] PM_Q = 3'd0, PM_TILT = 3'd1, PM_TILT3 = 3'd2, PM_SAW = 3'd3,
-                 PM_SUB64 = 3'd4, PM_ADD32 = 3'd5, PM_NOISE = 3'd6, PM_TAB = 3'd7;
+localparam [2:0] PM_Q = 3'd0, PM_TILT = 3'd1, PM_TILT3 = 3'd2, PM_ADDK = 3'd3,
+                 PM_NOISE = 3'd6, PM_TAB = 3'd7;
+// the tilt's phase: the triangle's buzz takes it half a cycle on
+wire [15:0] ttw = ew == 3'd0 ? {~tw[15], tw[14:0]} : tw;
 
 // wave table: sample i = phase 23-18 (read in T1, from its pair) and i + 1
 // (read in T2); t0 the first
@@ -345,60 +350,63 @@ always @(posedge clk) begin
 		a_org  <= abs21(tw[15] ? $signed({2'd0, tw, 4'd0}) - 22'sd786432
 		                       : $signed({2'd0, tw, 4'd0}) + $signed({3'd0, tw, 3'd0}) - 22'sd393216);
 		a_8t   <= abs21($signed({3'd0, tw, 3'd0}) - 22'sd262144);
-		a_k    <= abs21($signed({5'd0, ep[30:15], 1'b0}) - 22'sd65536);
 		a_f1   <= abs21($signed({6'd0, ep[22] ^ 1'b1, ep[21:7]}) - 22'sd32768);
 		a_f2   <= abs21($signed({7'd0, ep[21:7]}) - 22'sd16384);
-		sawoff <= ep[24:8] > 17'd32768 && ep[24:8] < 17'd98304;
 		lt32   <= !tw[15];
-		lt_a   <= tw < (ew == 3'd0 ? 16'd57344 : v_buzz ? 16'd63898 : 16'd58982);
-		lt_sq  <= tw < (ew == 3'd3 ? (v_buzz ? 16'd26214 : 16'd32768) : (v_buzz ? 16'd16712 : 16'd21845));
-		dn     <= 17'd65536 - {1'b0, tw};
+		tt     <= ttw;
+		lt_a   <= ttw < (ew == 3'd1 && v_buzz ? 16'd61440 : 16'd57344);
+		lt_sq  <= tw < (ew == 3'd3 ? (v_buzz ? 16'd26624 : 16'd32768) : (v_buzz ? 16'd14336 : 16'd20480));
+		dn     <= 17'd65536 - {1'b0, ttw};
 		st <= S_E2;
 	end
 	S_E2: begin
 		w_tri   <= a_tri - 21'sd65536;
 		org_r <= (lt32 ? 21'sd196608 : 21'sd65536) - a_org;
-		u     <= et + a_k[16:1];
+		u     <= ph2[23:8];        // the phaser's second triangle
 		phb   <= 21'sd24576 - a_f1 - a_f2;
-		dnm   <= ew == 3'd0 ? $signed({3'd0, dn, 4'd0})
-		       : v_buzz ? $signed({1'd0, dn, 6'd0}) + $signed({3'd0, dn, 4'd0})
-		       : $signed({3'd0, dn, 4'd0}) + $signed({5'd0, dn, 2'd0});
+		dnm   <= ew == 3'd1 && v_buzz ? $signed({2'd0, dn, 5'd0}) : $signed({3'd0, dn, 4'd0});
 		st <= S_E3;
 	end
 	S_E3: begin
 		a_u <= abs21($signed({4'd0, u, 2'd0}) - 22'sd131072);
-		orb <= {org_r[20], org_r, 1'b0} + 23'sd196608;
 		st <= S_E4;
 	end
 	S_E4: begin
-		ph_r   <= a_u - a_8t + (v_buzz ? phb : 21'sd0);
-		orb_gt <= orb > -23'sd122880;
+		ph_r   <= a_u - a_8t + 23'sd65536 + (v_buzz ? phb : 21'sd0);   // centred
 		st <= S_E5;
 	end
 	S_E5: begin
 		c1 <= 17'd1; s1 <= 5'd0; pm <= PM_Q;
 		c2 <= 17'd1; s2 <= 5'd0;
+		addk <= 18'sd0;
+		// (the shapes recorded from PICO-8 0.2.7)
 		case (ew)
 		3'd0: if (v_buzz) begin
-			m1 <= lt_a ? $signed({8'd0, et}) : 24'sd0; c1 <= 17'd37449; s1 <= 5'd14; pm <= PM_TILT3; s2 <= 5'd3;
+			// 3 triangles and the tilted saw half a cycle on, / 8
+			m1 <= lt_a ? $signed({8'd0, tt}) : 24'sd0; c1 <= 17'd37449; s1 <= 5'd14; pm <= PM_TILT3; s2 <= 5'd3;
 		end else begin
 			m1 <= w_tri; s1 <= 5'd1;
 		end
 		3'd1: begin
-			m1 <= lt_a ? $signed({8'd0, et}) : 24'sd0; c1 <= v_buzz ? 17'd33608 : 17'd36409; s1 <= 5'd14;
+			// up 7/8 of the cycle (buzz 15/16)
+			m1 <= lt_a ? $signed({8'd0, tt}) : 24'sd0; c1 <= v_buzz ? 17'd34953 : 17'd37449; s1 <= 5'd14;
 			pm <= PM_TILT; s2 <= 5'd1;
 		end
-		3'd2: begin
-			m1 <= $signed(et); pm <= v_buzz ? PM_SAW : PM_Q; c2 <= 17'd42795; s2 <= 5'd16;
-			if (v_buzz) begin c1 <= 17'd54395; s1 <= 5'd16; end
+		3'd2: if (!v_buzz) begin
+			m1 <= $signed(et); c2 <= 17'd43691; s2 <= 5'd16;
+		end else if (lt32) begin
+			// buzz: two ramps, the second flatter
+			m1 <= $signed({8'd0, et}); s1 <= 5'd1; pm <= PM_ADDK; addk <= -18'sd5342;
+		end else begin
+			m1 <= $signed({9'd0, et[14:0]}); c1 <= 17'd26030; s1 <= 5'd16; pm <= PM_ADDK; addk <= -18'sd18175;
 		end
 		3'd3, 3'd4: m1 <= lt_sq ? 24'sd16384 : -24'sd16384;
 		3'd5: begin
 			c2 <= 17'd7282; s2 <= 5'd16;
-			if (!v_buzz) m1 <= org_r;
-			else if (!lt32) begin m1 <= org_r; pm <= PM_ADD32; end
-			else if (orb_gt) begin m1 <= orb; c1 <= 17'd3277; s1 <= 5'd14; pm <= PM_SUB64; end
-			else begin m1 <= orb; pm <= PM_ADD32; end
+			m1 <= org_r;
+			// buzz: the first triangle 4/9 as high and lower, the second higher
+			if (v_buzz && lt32) begin c1 <= 17'd7282; s1 <= 5'd14; pm <= PM_ADDK; addk <= -18'sd19136; end
+			else if (v_buzz) begin pm <= PM_ADDK; addk <= 18'sd40960; end
 		end
 		default: begin m1 <= ph_r; c2 <= 17'd5461; s2 <= 5'd15; end
 		endcase
@@ -440,10 +448,8 @@ always @(posedge clk) begin
 	S_E7: begin
 		case (pm)
 		PM_TILT:  m2 <= lt_a ? q1 - 25'sd65536 : dnm - 24'sd65536;
-		PM_TILT3: m2 <= 3 * w_tri - (lt_a ? q1 - 25'sd65536 : dnm - 24'sd65536);
-		PM_SAW:   m2 <= q1 - (sawoff ? 25'sd5571 : 25'sd0);
-		PM_SUB64: m2 <= q1 - 25'sd65536;
-		PM_ADD32: m2 <= q1 + 25'sd32768;
+		PM_TILT3: m2 <= 3 * w_tri + (lt_a ? q1 - 25'sd65536 : dnm - 24'sd65536);
+		PM_ADDK:  m2 <= q1 + addk;
 		PM_TAB:   m2 <= $signed({{5{t0[7]}}, t0, 12'd0}) + q1;
 		PM_NOISE: begin
 			m2    <= v_noise == 2'd1 ? q1 : s + q1;
@@ -478,7 +484,7 @@ always @(posedge clk) begin
 	S_MX3: begin
 		xs <= v_nz ? prodv >>> 9 : clamp16(prodv >>> 9);
 		ph <= ph + e_inc;
-		if (v_dt) ph2 <= ph2 + e_inc2;
+		if (v_dt || v_ph) ph2 <= ph2 + e_inc2;
 		if (v_nz) begin s <= s_new; rng <= rng_n; end
 		st <= fx_on ? S_F1 : S_A1;
 	end
