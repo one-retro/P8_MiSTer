@@ -9,7 +9,8 @@
 // whether there is a fill pattern (0x5f31-0x5f32, 0x5f33 bit 2), 0x5f34
 // bit 0 (a colour argument may hold a pattern: compiled code stores pset's
 // colour to 0x5f25 itself), the screen's page (0x5f55, mapped as
-// p8_gfx::screen_page) and whether the bitplane mask (0x5f5e) is 0 or 0xff.
+// p8_gfx::screen_page) and whether the bitplane mask (0x5f5e) is 0xff (0
+// writes no plane: the software's path, as any other mask).
 // They start as for RAM of zeros and have no reset (neither has the RAM).
 //
 // An operation starts in M once the blitter is done (hold) and no write
@@ -66,7 +67,7 @@ reg  [3:0] pen = 4'd0;
 reg [15:0] camx = 16'd0, camy = 16'd0;
 reg        fp_a = 1'b0, fp_b = 1'b0, fp_t = 1'b0, f34 = 1'b0;   // pattern bytes non-zero, 0x5f33 bit 2, 0x5f34 bit 0
 reg  [2:0] sp = 3'd0;                                           // screen page >> 5
-reg        bp = 1'b0;                                           // 0x5f5e neither 0 nor 0xff
+reg        bp = 1'b1;                                           // 0x5f5e not 0xff (RAM of zeros: 0)
 integer pi;
 initial for (pi = 0; pi < 16; pi = pi + 1) pal[pi] = 4'd0;
 
@@ -97,7 +98,7 @@ always @(posedge clk) begin
 			5'd13: if (s_be[0]) f34 <= s_wd[0];
 			// 0x00, 0x60, 0x80 / 0xa0 / 0xc0 / 0xe0; any other value 0x60
 			5'd21: if (s_be[1]) sp <= (sb1 == 8'h00 || sb1 == 8'h60 || (sb1 & 8'h9f) == 8'h80) ? sb1[7:5] : 3'd3;
-			5'd23: if (s_be[2]) bp <= s_wd[23:16] != 8'h00 && s_wd[23:16] != 8'hff;
+			5'd23: if (s_be[2]) bp <= s_wd[23:16] != 8'hff;
 			default: ;
 		endcase
 	end
