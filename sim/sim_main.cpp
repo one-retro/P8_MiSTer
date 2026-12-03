@@ -246,6 +246,7 @@ int main(int argc, char** argv) {
 	int scale = 0;   // CRT scale (p8_video): 0-5 = 1x, 1.5x, 1.75x, 2x, 3x, 4x
 	uint64_t blt_ops = 0, blt_cyc = 0, blt_op_cyc = 0;
 	uint64_t audio_drops = 0;
+	uint64_t ic_switches = 0, ic_fills = 0;   // the I$'s events (pm: way switch, line filled)
 	uint32_t buttons = 0;
 	int reset_at = 0;
 	uint64_t reset_cyc = 0;
@@ -499,6 +500,8 @@ int main(int argc, char** argv) {
 			if ((r->p8_soc__DOT__au_cpu_wr || r->p8_soc__DOT__apu_push)
 			    && ((r->p8_soc__DOT__snd__DOT__wp + 1) & 0x7ff) == r->p8_soc__DOT__snd__DOT__rp) audio_drops++;
 			if (r->p8_soc__DOT__mmio_wr && r->p8_soc__DOT__mreg == 2) cat = r->p8_soc__DOT__dm_wdata & 3;
+			ic_switches += (r->p8_soc__DOT__ic_pm >> 2) & 1;
+			ic_fills += r->p8_soc__DOT__ic_pm & 1;
 			if (nframes >= 2) cat_cyc[cat]++;
 			// blitter: operations started and cycles busy
 			if (blit_trace && r->p8_soc__DOT__mmio_wr && r->p8_soc__DOT__mreg == 0x041)
@@ -578,6 +581,7 @@ int main(int argc, char** argv) {
 		fprintf(stderr, "per frame after frame 2: cpu %.0f, gfx %.0f, audio %.0f, system+wait %.0f cycles\n",
 			cat_cyc[0] / n, cat_cyc[1] / n, cat_cyc[3] / n, cat_cyc[2] / n);
 	}
+	fprintf(stderr, "icache: %llu way switches, %llu lines filled\n", (unsigned long long)ic_switches, (unsigned long long)ic_fills);
 	if (ddr.errors) fprintf(stderr, "ddr: %llu protocol errors\n", (unsigned long long)ddr.errors);
 
 	// PICO-8 RAM contents
