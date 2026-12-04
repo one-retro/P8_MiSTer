@@ -190,7 +190,7 @@ reg        e_csrf;
 reg        e_hnum;         // p8.hfind of a number key; p8.pget
 reg        e_pix;          // p8.pset / p8.pget (with e_hfind)
 reg        e_fdv;          // p8.fdiv (e_div; e_f3 0: signed, the quotient)
-reg        e_fml;          // p8.fmul (e_mul; e_f3 1: signed * signed)
+reg        e_fml;          // p8.fmul (e_mul; e_f3 0, rs2 signed in M)
 reg        e_stv;          // p8.stv (e_store, a word: e_f3 2), its tag
 reg  [2:0] e_tag;
 reg        e_jp;           // a predicted JALR (offset 0) ...
@@ -219,7 +219,10 @@ reg [31:0] m_pc, m_result, m_addr, m_wdata, m_mul_a, m_mul_b, m_hkey, m_zb_b;
 reg  [3:0] m_be;
 reg  [4:0] m_rd;
 reg        m_wen, m_load, m_store, m_mul, m_fencei, m_hfind, m_hnum, m_pix, m_zline, m_zbb, m_ldsel, m_dc, m_stv;
-reg        m_fml;          // p8.fmul: the product's bits 47-16
+// the product's word, one-hot (MUL: bits 31-0, MULH*: 63-32, p8.fmul:
+// 47-16), and rs2 signed (MULH, p8.fmul): decoded in E, so the late DSP
+// output meets registered selects only
+reg        m_mlo, m_mhi, m_fml, m_sgnb;
 reg  [2:0] m_tag;
 // load alignment, decoded in E from the size and the address's low bits
 // (early in its add): the byte for bits 7-0, bits 15-8 from the upper half
@@ -313,8 +316,7 @@ wire       d_zbb = d_zd[5];
 wire       d_zmm = d_op && di[31:25] == 7'b0000101 && f3[2];
 wire [2:0] d_f3  = d_zmm ? {2'b01, f3[0]} :   // min[u] / max[u]: slt[u]
                    (d_op | d_opimm | d_branch | d_load | d_store | d_csr) ? f3 :
-                   d_stv ? 3'd2 :         // p8.stv: a word store (and its tag)
-                   d_fmul ? 3'd1 : 3'd0;  // p8.fmul: MULH's signed * signed
+                   d_stv ? 3'd2 : 3'd0;   // p8.stv: a word store (and its tag)
 
 // uses rs1 / rs2: from the predecode (the I$ decodes them at the fill, for
 // the hazard check), so the forwarding selects do not wait for the decode
@@ -943,7 +945,10 @@ always @(posedge clk) begin
 		m_load   <= e_load;
 		m_store  <= e_store;
 		m_mul    <= e_mul;
+		m_mlo    <= e_mul && !e_fml && e_f3[1:0] == 2'd0;
+		m_mhi    <= e_mul && !e_fml && e_f3[1:0] != 2'd0;
 		m_fml    <= e_fml;
+		m_sgnb   <= e_fml || e_f3[1:0] == 2'd1;
 		m_fencei <= e_fencei;
 		m_hfind  <= e_hfind;
 		m_hnum   <= e_hnum;
@@ -995,9 +1000,9 @@ assign dm_hkey   = m_hkey;
 
 // f3: 0 MUL, 1 MULH (s*s), 2 MULHSU (s*u), 3 MULHU (u*u)
 wire signed [32:0] mul_a = {(m_f3[1:0] != 2'd3) & m_mul_a[31], m_mul_a};
-wire signed [32:0] mul_b = {(m_f3[1:0] == 2'd1) & m_mul_b[31], m_mul_b};
+wire signed [32:0] mul_b = {m_sgnb & m_mul_b[31], m_mul_b};
 wire signed [65:0] mul_p = mul_a * mul_b;
-wire [31:0] mul_res = m_fml ? mul_p[47:16] : (m_f3[1:0] == 2'd0) ? mul_p[31:0] : mul_p[63:32];
+wire [31:0] mul_res = {32{m_mlo}} & mul_p[31:0] | {32{m_fml}} & mul_p[47:16] | {32{m_mhi}} & mul_p[63:32];
 
 // ---------------------------------------------------------------- M: Zbb
 
