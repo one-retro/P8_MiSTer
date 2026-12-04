@@ -3,7 +3,7 @@
 # the GitHub release with the core and the BIOS, which runs
 # .github/workflows/db.yml to update the Downloader database.
 #
-# usage: scripts/release.sh [-n] VERSION RBF BIOS NOTES [BIOS_REPO]
+# usage: scripts/release.sh [-n] VERSION RBF BIOS NOTES [BIOS_REPO [ASSET...]]
 #
 #   VERSION    1.1 (the tag is v1.1)
 #   RBF        the core, named P8_YYYYMMDD.rbf as it installs
@@ -13,6 +13,9 @@
 #              keeps line breaks in a release body)
 #   BIOS_REPO  optional: the mister_p8 checkout, to tag the BIOS's commit
 #              there too and push that tag
+#   ASSET      optional, after BIOS_REPO: more files for the release page
+#              (p8c for desktops); the Downloader database takes only the
+#              core and the BIOS (scripts/generate_db.py)
 #   -n         check everything and say what would happen, change nothing
 #
 # Every check runs before anything is tagged or pushed.
@@ -20,8 +23,10 @@ set -eu
 
 dry=
 [ "${1-}" = -n ] && { dry=1; shift; }
-[ $# -eq 4 ] || [ $# -eq 5 ] || { sed -n '6,17s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+[ $# -ge 4 ] || { sed -n '6,20s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 version=$1 rbf=$2 bios=$3 notes=$4 bios_repo=${5-}
+shift 4; [ $# -gt 0 ] && shift
+for a in "$@"; do [ -s "$a" ] || { echo "release: $a: no such file" >&2; exit 1; }; done
 tag=v$version
 title="P8 for MiSTer $version"
 fail() { echo "release: $*" >&2; exit 1; }
@@ -74,6 +79,7 @@ release $tag  "$title"
          $bios  $(md5sum <"$bios" | cut -c1-32)
   notes  $notes
 EOF
+for a in "$@"; do echo "  asset  $a  $(md5sum <"$a" | cut -c1-32)"; done
 [ -n "$bios_repo" ] && echo "  also tags $tag at $bios_commit in $bios_repo"
 [ -n "$dry" ] && { echo "(dry run: nothing done)"; exit 0; }
 
@@ -87,5 +93,5 @@ if [ -n "$bios_repo" ]; then
 fi
 git tag -a "$tag" -m "$title"
 git push origin main "refs/tags/$tag"
-gh release create "$tag" --verify-tag --title "$title" --notes-file "$notes" "$rbf" "$bios"
+gh release create "$tag" --verify-tag --title "$title" --notes-file "$notes" "$rbf" "$bios" "$@"
 echo "the database workflow: gh run list -w database -L 1"
