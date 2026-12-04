@@ -65,12 +65,15 @@
 //   below 2^31; else (rs2 = 0, overflow) 0x7fffffff if the signs agree,
 //   else 0x80000001. On the divider, like DIV (the partial remainder starts
 //   at |rs1| >> 16: the quotient's first 16 bits are 0 when it fits).
+// - p8.fmul rd, rs1, rs2 (custom-0, funct3 1, funct7 1): the PICO-8
+//   multiplication of 16.16 numbers, bits 47-16 of the signed 64-bit
+//   product (funct3 1 is MULH's: both signed). On the multiplier, like MUL.
 // - p8.stv rs2, imm(rs1) (custom-1, S-type, funct3 = a tag 0-7): the
 //   8-byte value {tag, rs2} (a Lua value: tag word, then payload) at an
 //   8-byte aligned address in SDRAM, one D$ write.
 // - CSR 0x7c1 (p8feat, read-only) lists these extensions: 1 number-key
 //   p8.hfind, 2 beqi/bnei, 4 JALR prediction, 8 p8.fdiv, 16 p8.stv,
-//   32 p8.pset / p8.pget (earlier cores read 0).
+//   32 p8.pset / p8.pget, 64 p8.fmul (earlier cores read 0).
 // - p8.zline rs1 (custom-0, funct3 1): the D$ zeroes the 32-byte line at
 //   rs1 without reading memory; waits in M like a store.
 //
@@ -187,6 +190,7 @@ reg        e_csrf;
 reg        e_hnum;         // p8.hfind of a number key; p8.pget
 reg        e_pix;          // p8.pset / p8.pget (with e_hfind)
 reg        e_fdv;          // p8.fdiv (e_div; e_f3 0: signed, the quotient)
+reg        e_fml;          // p8.fmul (e_mul; e_f3 1: signed * signed)
 reg        e_stv;          // p8.stv (e_store, a word: e_f3 2), its tag
 reg  [2:0] e_tag;
 reg        e_jp;           // a predicted JALR (offset 0) ...
@@ -215,6 +219,7 @@ reg [31:0] m_pc, m_result, m_addr, m_wdata, m_mul_a, m_mul_b, m_hkey, m_zb_b;
 reg  [3:0] m_be;
 reg  [4:0] m_rd;
 reg        m_wen, m_load, m_store, m_mul, m_fencei, m_hfind, m_hnum, m_pix, m_zline, m_zbb, m_ldsel, m_dc, m_stv;
+reg        m_fml;          // p8.fmul: the product's bits 47-16
 reg  [2:0] m_tag;
 // load alignment, decoded in E from the size and the address's low bits
 // (early in its add): the byte for bits 7-0, bits 15-8 from the upper half
@@ -269,6 +274,7 @@ wire d_csr    = opc == OP_SYSTEM && f3[1:0] != 2'd0;
 wire d_hfind  = opc == OP_CUST0 && f3 == 3'd0 && di[31:27] == 5'd0;
 wire d_zline  = opc == OP_CUST0 && f3 == 3'd1 && di[31:25] == 7'd0;
 wire d_fdiv   = opc == OP_CUST0 && f3 == 3'd2 && di[31:25] == 7'd0;
+wire d_fmul   = opc == OP_CUST0 && f3 == 3'd1 && di[31:25] == 7'd1;
 wire d_stv    = opc == OP_CUST1;
 
 // Zbb: {is Zbb, operation (m_zop)} of an OP (op) or OP-IMM (opimm)
@@ -307,7 +313,8 @@ wire       d_zbb = d_zd[5];
 wire       d_zmm = d_op && di[31:25] == 7'b0000101 && f3[2];
 wire [2:0] d_f3  = d_zmm ? {2'b01, f3[0]} :   // min[u] / max[u]: slt[u]
                    (d_op | d_opimm | d_branch | d_load | d_store | d_csr) ? f3 :
-                   d_stv ? 3'd2 : 3'd0;   // p8.stv: a word store (and its tag)
+                   d_stv ? 3'd2 :         // p8.stv: a word store (and its tag)
+                   d_fmul ? 3'd1 : 3'd0;  // p8.fmul: MULH's signed * signed
 
 // uses rs1 / rs2: from the predecode (the I$ decodes them at the fill, for
 // the hazard check), so the forwarding selects do not wait for the decode
@@ -330,7 +337,7 @@ endfunction
 
 wire d_use1 = if_way[0] ? if_pre1[24] : if_pre0[24];
 wire d_use2 = if_way[0] ? if_pre1[23] : if_pre0[23];   // not beqi/bnei
-wire d_wen  = d_lui | d_auipc | d_jal | d_jalr | d_load | d_opimm | d_op | d_csr | d_hfind | d_fdiv;
+wire d_wen  = d_lui | d_auipc | d_jal | d_jalr | d_load | d_opimm | d_op | d_csr | d_hfind | d_fdiv | d_fmul;
 
 // immediate of the word of each I$ way, selected by the (late) way last
 function automatic [31:0] imm_of(input [31:0] x);
@@ -682,7 +689,8 @@ always @(posedge clk) begin
 		e_store   <= d_store || d_stv;
 		e_stv     <= d_stv;
 		e_tag     <= f3;
-		e_mul     <= d_muldiv && !f3[2];
+		e_mul     <= (d_muldiv && !f3[2]) || d_fmul;
+		e_fml     <= d_fmul;
 		e_div     <= (d_muldiv && f3[2]) || d_fdiv;
 		e_fdv     <= d_fdiv;
 		e_fencei  <= d_fencei;
@@ -694,7 +702,7 @@ always @(posedge clk) begin
 		e_zh      <= di[31:20];
 		e_zf      <= f3;
 		e_zo      <= d_op;
-		e_late    <= d_load || d_muldiv || d_hfind || d_zbb || d_csr || d_fdiv;
+		e_late    <= d_load || d_muldiv || d_hfind || d_zbb || d_csr || d_fdiv || d_fmul;
 		e_pc4     <= d_pc4;
 		e_csr     <= d_csr;
 		e_csrk    <= csr_of(di[31:20]);
@@ -880,7 +888,7 @@ always @* begin
 		K_MISA:  csr_old = 32'h40001100;   // misa: RV32IM
 		K_MSCR:  csr_old = mscratch;
 		K_HEAP:  csr_old = p8heap;
-		K_FEAT:  csr_old = 32'd63;         // p8feat
+		K_FEAT:  csr_old = 32'd127;        // p8feat
 		default: csr_old = e_hpm ? pc_csr + {27'd0, pc_loc[e_imm[3:0]]} : 32'd0;
 	endcase
 	if (m_valid && e_csrf) csr_old = m_csr_v;
@@ -935,6 +943,7 @@ always @(posedge clk) begin
 		m_load   <= e_load;
 		m_store  <= e_store;
 		m_mul    <= e_mul;
+		m_fml    <= e_fml;
 		m_fencei <= e_fencei;
 		m_hfind  <= e_hfind;
 		m_hnum   <= e_hnum;
@@ -988,7 +997,7 @@ assign dm_hkey   = m_hkey;
 wire signed [32:0] mul_a = {(m_f3[1:0] != 2'd3) & m_mul_a[31], m_mul_a};
 wire signed [32:0] mul_b = {(m_f3[1:0] == 2'd1) & m_mul_b[31], m_mul_b};
 wire signed [65:0] mul_p = mul_a * mul_b;
-wire [31:0] mul_res = (m_f3[1:0] == 2'd0) ? mul_p[31:0] : mul_p[63:32];
+wire [31:0] mul_res = m_fml ? mul_p[47:16] : (m_f3[1:0] == 2'd0) ? mul_p[31:0] : mul_p[63:32];
 
 // ---------------------------------------------------------------- M: Zbb
 

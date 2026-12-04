@@ -67,7 +67,7 @@ screen 0x5f55 maps, as the runtime's plain path (mister_p8
 colour of the pen 0x5f25 (compiled code stores a colour argument there
 first, as `pset` does) and answers 0, or 1 when the runtime must do it: a
 fill pattern (0x5f31-0x5f32, 0x5f33 bit 2), 0x5f34 bit 0, a bitplane mask
-other than 0 / 0xff, PIX_OFF. pget answers the colour << 16, or -1 outside
+other than 0xff (0 writes no plane), PIX_OFF. pget answers the colour << 16, or -1 outside
 the clip rectangle (0x5f36 decides there). The unit keeps its own copy of
 that draw state, written with PICO-8 RAM (the blitter's writes and the
 CPU's stores). In M: it waits for the blitter and a cycle after a write to

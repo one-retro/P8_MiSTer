@@ -133,7 +133,8 @@ function automatic [28:0] predec(input [31:0] x, input [24:2] pc);
 		// beqi / bnei (funct3 2, 3): rs2 is an immediate
 		use2 = (br && x[14:13] != 2'b01) || o == 7'b0100011 || o == 7'b0101011 || o == 7'b0110011 ||
 		       (o == 7'b0001011 && x[14:12] == 3'd0 && x[31:27] == 5'd0) ||   // p8.hfind / pset / pget
-		       (o == 7'b0001011 && x[14:12] == 3'd2 && x[31:25] == 7'd0);
+		       (o == 7'b0001011 && x[14:12] == 3'd2 && x[31:25] == 7'd0) ||
+		       (o == 7'b0001011 && x[14:12] == 3'd1 && x[31:25] == 7'd1);   // p8.fmul
 		imm  = jal ? {{5{x[31]}}, x[19:12], x[20], x[30:22]} : {{13{x[31]}}, x[7], x[30:25], x[11:9]};
 		predec = {jr, ret, br, jal | (br & x[31]) | jr, use1, use2, pc + imm};
 	end
