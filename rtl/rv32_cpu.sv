@@ -67,7 +67,10 @@
 //   at |rs1| >> 16: the quotient's first 16 bits are 0 when it fits).
 // - p8.fmul rd, rs1, rs2 (custom-0, funct3 1, funct7 1): the PICO-8
 //   multiplication of 16.16 numbers, bits 47-16 of the signed 64-bit
-//   product (funct3 1 is MULH's: both signed). On the multiplier, like MUL.
+//   product. On the divider (like p8.fdiv), with a multiplier of its own on
+//   the divider's registered operands: E waits one cycle, then the product
+//   leaves through the divider's result (M's multiplier, on the late path
+//   into W, would need a third word select).
 // - p8.stv rs2, imm(rs1) (custom-1, S-type, funct3 = a tag 0-7): the
 //   8-byte value {tag, rs2} (a Lua value: tag word, then payload) at an
 //   8-byte aligned address in SDRAM, one D$ write.
@@ -190,7 +193,7 @@ reg        e_csrf;
 reg        e_hnum;         // p8.hfind of a number key; p8.pget
 reg        e_pix;          // p8.pset / p8.pget (with e_hfind)
 reg        e_fdv;          // p8.fdiv (e_div; e_f3 0: signed, the quotient)
-reg        e_fml;          // p8.fmul (e_mul; e_f3 0, rs2 signed in M)
+reg        e_fml;          // p8.fmul (e_div: on the divider's multiplier)
 reg        e_stv;          // p8.stv (e_store, a word: e_f3 2), its tag
 reg  [2:0] e_tag;
 reg        e_jp;           // a predicted JALR (offset 0) ...
@@ -219,10 +222,6 @@ reg [31:0] m_pc, m_result, m_addr, m_wdata, m_mul_a, m_mul_b, m_hkey, m_zb_b;
 reg  [3:0] m_be;
 reg  [4:0] m_rd;
 reg        m_wen, m_load, m_store, m_mul, m_fencei, m_hfind, m_hnum, m_pix, m_zline, m_zbb, m_ldsel, m_dc, m_stv;
-// the product's word, one-hot (MUL: bits 31-0, MULH*: 63-32, p8.fmul:
-// 47-16), and rs2 signed (MULH, p8.fmul): decoded in E, so the late DSP
-// output meets registered selects only
-reg        m_mlo, m_mhi, m_fml, m_sgnb;
 reg  [2:0] m_tag;
 // load alignment, decoded in E from the size and the address's low bits
 // (early in its add): the byte for bits 7-0, bits 15-8 from the upper half
@@ -691,9 +690,9 @@ always @(posedge clk) begin
 		e_store   <= d_store || d_stv;
 		e_stv     <= d_stv;
 		e_tag     <= f3;
-		e_mul     <= (d_muldiv && !f3[2]) || d_fmul;
+		e_mul     <= d_muldiv && !f3[2];
 		e_fml     <= d_fmul;
-		e_div     <= (d_muldiv && f3[2]) || d_fdiv;
+		e_div     <= (d_muldiv && f3[2]) || d_fdiv || d_fmul;
 		e_fdv     <= d_fdiv;
 		e_fencei  <= d_fencei;
 		e_pred    <= d_pred;
@@ -744,6 +743,8 @@ wire [34:0] div_s3  = {1'b0, div_sh} - {1'b0, div_d3};
 // |x| >> 15 >= |y|) found from the registers in the prep cycle
 wire [31:0] div_sat = (div_a[31] ^ div_b[31]) ? 32'h80000001 : 32'h7fffffff;
 wire        div_ovf = div_d[31:17] == 15'd0 && {div_r[15:0], div_q[31]} >= div_d[16:0];
+// p8.fmul: the product of the registered operands, done the cycle they load
+wire signed [63:0] fml_p = $signed(div_a) * $signed(div_b);
 
 always @(posedge clk) begin
 	if (div_busy) begin
@@ -800,7 +801,8 @@ always @(posedge clk) begin
 	end else if (e_valid && e_div && !e_hz) begin
 		div_a    <= fa;
 		div_b    <= fb;
-		div_init <= 1'b1;
+		div_init <= !e_fml;
+		div_done <= e_fml;
 	end
 	if (reset || kill_e) begin
 		div_busy <= 1'b0;
@@ -810,7 +812,7 @@ always @(posedge clk) begin
 	end
 end
 
-always @* div_res = e_f3[1] ? (div_negr ? -div_r : div_r) : (div_negq ? -div_q : div_q);
+always @* div_res = e_fml ? fml_p[47:16] : e_f3[1] ? (div_negr ? -div_r : div_r) : (div_negq ? -div_q : div_q);
 
 // ---------------------------------------------------------------- E -> M
 
@@ -945,10 +947,6 @@ always @(posedge clk) begin
 		m_load   <= e_load;
 		m_store  <= e_store;
 		m_mul    <= e_mul;
-		m_mlo    <= e_mul && !e_fml && e_f3[1:0] == 2'd0;
-		m_mhi    <= e_mul && !e_fml && e_f3[1:0] != 2'd0;
-		m_fml    <= e_fml;
-		m_sgnb   <= e_fml || e_f3[1:0] == 2'd1;
 		m_fencei <= e_fencei;
 		m_hfind  <= e_hfind;
 		m_hnum   <= e_hnum;
@@ -1000,9 +998,9 @@ assign dm_hkey   = m_hkey;
 
 // f3: 0 MUL, 1 MULH (s*s), 2 MULHSU (s*u), 3 MULHU (u*u)
 wire signed [32:0] mul_a = {(m_f3[1:0] != 2'd3) & m_mul_a[31], m_mul_a};
-wire signed [32:0] mul_b = {m_sgnb & m_mul_b[31], m_mul_b};
+wire signed [32:0] mul_b = {(m_f3[1:0] == 2'd1) & m_mul_b[31], m_mul_b};
 wire signed [65:0] mul_p = mul_a * mul_b;
-wire [31:0] mul_res = {32{m_mlo}} & mul_p[31:0] | {32{m_fml}} & mul_p[47:16] | {32{m_mhi}} & mul_p[63:32];
+wire [31:0] mul_res = (m_f3[1:0] == 2'd0) ? mul_p[31:0] : mul_p[63:32];
 
 // ---------------------------------------------------------------- M: Zbb
 

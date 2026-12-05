@@ -1,12 +1,12 @@
 // p8.fmul (custom-0 funct3 1, funct7 1, p8feat bit 64): the PICO-8
 // multiplication of 16.16 numbers, bits 47-16 of the signed 64-bit
 // product. Checks p8feat, the special cases (1.0, -1.0, rounding toward
-// -inf, wrapping), operands from loads used at once, then 4000
-// pseudo-random pairs of every size against the MUL/MULH sequence compiled
-// code used before it, the result used by the next instruction. On the
-// first failure the program exits with the failing check number (gp; 1000 +
-// the loop count for the random pairs); on success it prints "fmul ok\n"
-// and exits with 0.
+// -inf, wrapping), operands from loads used at once, DIV / REM around it
+// (it is on the divider), then 4000 pseudo-random pairs of every size
+// against the MUL/MULH sequence compiled code used before it, the result
+// used by the next instruction. On the first failure the program exits
+// with the failing check number (gp; 1000 + the loop count for the random
+// pairs); on success it prints "fmul ok\n" and exits with 0.
 // (A copy of mister_p8 crates/rv32sim/tests/asm/fmul.S.)
 #include "macros.h"
 
@@ -67,6 +67,25 @@ _start:
   FMUL a0, a0, a0
   li a3, 0x90000
   bne a0, a3, fail
+
+  // on the divider: fmul, div, fmul (of the first's result), rem back to back
+  addi gp, gp, 1
+  li a0, 0x30000
+  li a1, 0x20000
+  li a2, 100
+  li a3, 7
+  FMUL t1, a0, a1
+  div t2, a2, a3
+  FMUL t3, t1, a1
+  rem t4, a2, a3
+  li a4, 0x60000
+  bne t1, a4, fail
+  li a4, 14
+  bne t2, a4, fail
+  li a4, 0xc0000
+  bne t3, a4, fail
+  li a4, 2
+  bne t4, a4, fail
 
   // ---- random pairs: r = xorshift32; x = r >> (r & 31), y likewise,
   // each negated half the time
