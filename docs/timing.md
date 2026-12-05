@@ -61,7 +61,11 @@ divider, with a multiplier of its own on the divider's registered
 operands (a cycle more), it costs nothing measurable: mean -0.10 ns over
 seeds 1-6 against -0.18 ns for the RTL before it, 1 of 6 passing. The
 project builds with seed 6 (+0.435 ns setup, +0.160 ns hold, HDMI +0.613
-ns setup); the next RTL change will likely need a new seed. Check every
+ns setup) at BUILD_DATE 261205; the next RTL change will likely need a new
+seed. The date is in the netlist (the framework's "V,v" config string):
+at 261204 seed 6 fails by 0.625 ns. `make core` dates the core by its
+sources' last commit, so search seeds with that date (the day the seed is
+committed) and the Makefile's flow. Check every
 clock in the timing summary: at seed 4 of the 2026-11-23 RTL the core
 clock passed but the framework's HDMI clock missed by 0.018 ns.
 
