@@ -10,8 +10,10 @@ with `p8.stv` (2026-11-25), with sspr's DDAs stepping in 16.16 through
 the divisor register (a divisor of 0 meaning 65536), with 16.16 steps
 only and the circle without its repeated spans, with the CRT scale's
 per-mode video timing (2026-11-26; seeds 1-6), with the pixel unit
-(`p8.pset` / `p8.pget`) and the blitter's first line op, and as built
-now (the line op's word address registered; seeds 1-6):
+(`p8.pset` / `p8.pget`) and the blitter's first line op, with the line
+op's word address registered (seeds 1-6), with the pixel unit's bitplane
+mask 0 fix (1.2's first release candidate), and as built now (`p8.fmul`
+on the divider; seeds 1-6):
 
 | seed       | 1      | 2      | 3      | 4      | 5      | 6      | 7      | 8      | 9      | 10     | 11     |
 |------------|--------|--------|--------|--------|--------|--------|--------|--------|--------|--------|--------|
@@ -24,7 +26,9 @@ now (the line op's word address registered; seeds 1-6):
 | circle     | -0.472 | -0.069 | +0.227 | +0.450 | -0.202 | -0.366 | +0.007 | -0.582 | -0.131 | +0.192 | -0.453 |
 | CRT scale  | +0.087 | +0.216 | +0.339 | -0.127 | +0.164 | -0.189 |        |        |        |        |        |
 | pixel unit | +0.079 | -0.364 | -0.425 | -0.537 | +0.074 | +0.434 |        |        |        |        |        |
-| now        | +0.192 | -0.369 | -0.711 | -0.294 | -0.134 | -0.283 |        |        |        |        |        |
+| line op    | +0.192 | -0.369 | -0.711 | -0.294 | -0.134 | -0.283 |        |        |        |        |        |
+| mask 0     | -0.204 | +0.321 | -0.274 | -0.598 | -0.039 | -0.289 | +0.126 | +0.173 | +0.175 | +0.277 | -0.217 |
+| now        | -0.050 | -0.461 | -0.034 | -0.319 | -0.199 | +0.435 |        |        |        |        |        |
 
 The timing work took the mean from -0.18 to +0.02 ns (7 seeds of 11
 passing instead of 4); the memory system gave back 0.07 ns of it (mean
@@ -44,11 +48,20 @@ registers) costs nothing measurable: mean +0.08 ns over seeds 1-6
 against -0.07 ns for the RTL before it, 4 of 6 passing (the studio Mac
 at load 60-160: 4.9 hours a build). The pixel unit and the line op
 cost about 0.3 ns: mean -0.13 ns with the first line op (3 of 6
-passing), -0.27 ns now (1 of 6). The worst paths are still the CPU's
-(the I$ fetch loop, forwarding from W, the PICO-8 RAM's write bypass
-into W), a different one at each seed. The project builds with seed 1 (+0.192 ns setup, +0.245
-ns hold, HDMI +0.461 ns setup); the next RTL change will likely need a
-new seed. Check every
+passing), -0.27 ns with its word address registered (1 of 6); the
+bitplane mask 0 fix moved it back to -0.02 ns over seeds 1-12, 6 passing
+(seed 12 +0.295; 1.2's first release candidate is its seed 2). The worst
+paths are still the CPU's (the I$ fetch loop, forwarding from W, the
+PICO-8 RAM's write bypass into W), a different one at each seed.
+`p8.fmul` on M's multiplier, a third word select on the late path into
+W, cost 0.5 ns (mean -0.54 ns over seeds 1-12, none passing), and with
+the select from registered one-hot terms 0.3 ns (-0.32 ns, none passing;
+M's multiplier into W failed at 7 of 12 seeds against 1 before). On the
+divider, with a multiplier of its own on the divider's registered
+operands (a cycle more), it costs nothing measurable: mean -0.10 ns over
+seeds 1-6 against -0.18 ns for the RTL before it, 1 of 6 passing. The
+project builds with seed 6 (+0.435 ns setup, +0.160 ns hold, HDMI +0.613
+ns setup); the next RTL change will likely need a new seed. Check every
 clock in the timing summary: at seed 4 of the 2026-11-23 RTL the core
 clock passed but the framework's HDMI clock missed by 0.018 ns.
 
