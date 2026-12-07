@@ -33,7 +33,7 @@ By hand: copy `P8_<date>.rbf` from this release to `/media/fat/_Console/` (and m
 - **Pause menu**: Pause opens the cart's menu: continue, the cart's own entries, debug info, reset cart. A cart with a pause screen of its own shows that instead, as in PICO-8; **Cart menu** in the OSD always opens this one.
 - **Save states**: **Save state** / **Load state** in the OSD, four slots (**State slot**), or Alt+F1-F4 to save and F1-F4 to load on a keyboard. States are kept in `savestates/P8/`.
 - **Cart saves** (high scores, progress) are written to `saves/P8/` as the cart saves them.
-- **Multi-cart games**: when a cart loads another cart, the BIOS tells you which one; load it from the OSD and the game goes on.
+- **Multi-cart games**: when a cart loads another cart, the BIOS tells you which one; load it from the OSD and the game goes on. If you don't have that cart, press O and the cart goes on without it, as in PICO-8 when the file is missing (some carts try a second name then).
 - **Reset** starts the cart again without compiling it again.
 - **Show FPS** in the OSD shows the cart's frame rate.
 
