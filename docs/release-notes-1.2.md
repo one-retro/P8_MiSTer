@@ -30,7 +30,7 @@ By hand: copy `P8_<date>.rbf` from this release to `/media/fat/_Console/` (and m
 3. Open the OSD (F12) and choose **Load Cart**. The BIOS compiles the cart (a few seconds, with a progress bar) and starts it.
 
 - **Controls**: d-pad, O, X and Pause on a controller (Pause is Start by default), or the PICO-8 keyboard layout (player 2 too). Carts that use a mouse or keyboard get them.
-- **Pause menu**: Pause opens the cart's menu: continue, the cart's own entries, debug info, reset cart. **Cart menu** in the OSD opens it too.
+- **Pause menu**: Pause opens the cart's menu: continue, the cart's own entries, debug info, reset cart. A cart with a pause screen of its own shows that instead, as in PICO-8; **Cart menu** in the OSD always opens this one.
 - **Save states**: **Save state** / **Load state** in the OSD, four slots (**State slot**), or Alt+F1-F4 to save and F1-F4 to load on a keyboard. States are kept in `savestates/P8/`.
 - **Cart saves** (high scores, progress) are written to `saves/P8/` as the cart saves them.
 - **Multi-cart games**: when a cart loads another cart, the BIOS tells you which one; load it from the OSD and the game goes on.
