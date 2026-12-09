@@ -75,12 +75,15 @@ MRU bit per set read with the data, a replay when it is wrong): mean
 -0.16 ns, median -0.11 ns, 3 passing, but only 1.2% fewer cycles, and
 the framework's HDMI clock failed at seeds 5 and 6 (-0.291, -0.161 ns).
 1.2 builds with seed 6 (+0.435 ns setup, +0.160 ns hold, HDMI +0.613
-ns setup) at BUILD_DATE 261205; the 64 KiB D$ needs a new seed. The date is in the netlist (the framework's "V,v" config string):
-at 261204 seed 6 fails by 0.625 ns. `make core` dates the core by its
-sources' last commit, so search seeds with that date (the day the seed is
-committed) and the Makefile's flow. Check every
-clock in the timing summary: at seed 4 of the 2026-11-23 RTL the core
-clock passed but the framework's HDMI clock missed by 0.018 ns.
+ns setup) at BUILD_DATE 261205; the 64 KiB D$ with seed 23 (+0.093 ns
+setup, +0.241 ns hold, HDMI +0.130 ns setup) at 261209, where 3 of seeds
+1-24 pass (10, 21, 23; mean -0.29 ns). The date is in the netlist (the
+framework's "V,v" config string): at 261204 seed 6 fails by 0.625 ns.
+`make core` dates the core by its sources' last commit, so search seeds
+with that date (the day the seed is committed) and the Makefile's flow.
+Check every clock in the timing summary: at seed 4 of the 2026-11-23
+RTL the core clock passed but the framework's HDMI clock missed by 0.018
+ns.
 
 Every change to the design moves the placement, so a single seed says
 little: the worst path of one seed moves by about +-0.3 ns with any edit,
