@@ -1,4 +1,4 @@
-// Data cache: 32 KiB, 2-way set associative (LRU), write-back,
+// Data cache: 64 KiB, 2-way set associative (LRU), write-back,
 // write-allocate, 32-byte lines, 64-bit RAMs (one 8-bit RAM per byte lane
 // and way).
 //
@@ -38,7 +38,7 @@ module p8_dcache (
 	input             clk,
 	input             reset,
 
-	input      [13:0] e_addr,    // the E-stage address (bits 13-0)
+	input      [14:0] e_addr,    // the E-stage address (bits 14-0)
 	input      [31:0] m_addr,    // the CPU's M-stage request
 	input             m_hold,
 	input             m_rd,
@@ -93,10 +93,10 @@ localparam S_INIT    = 4'd0,
            S_ZERO    = 4'd13;
 
 reg  [3:0] st;
-reg  [8:0] line;      // set being handled by the FSM
+reg  [9:0] line;      // set being handled by the FSM
 reg        way;       // way being handled by the FSM
-reg [10:0] mtag;      // tag of the line to fill
-reg [10:0] vtag;      // tag of the victim to write back
+reg  [9:0] mtag;      // tag of the line to fill
+reg  [9:0] vtag;      // tag of the victim to write back
 reg  [2:0] cnt;
 reg  [1:0] beat;
 reg        flushing;
@@ -117,15 +117,15 @@ wire [31:0] a_addr = t_act ? t_aq : m_addr;     // the request answered
 
 // read addresses of the tags (and LRU bit) and of the data lanes (one copy
 // per way, below)
-wire  [8:0] t_ra = st == S_IDLE ? (m_hold ? r_addr[13:5] : e_addr[13:5]) : line;
+wire  [9:0] t_ra = st == S_IDLE ? (m_hold ? r_addr[14:5] : e_addr[14:5]) : line;
 
-// per way: tag RAM {valid, dirty, tag[24:14]} and 8 data byte lanes
-wire [12:0] tag_q  [0:1];
+// per way: tag RAM {valid, dirty, tag[24:15]} and 8 data byte lanes
+wire [11:0] tag_q  [0:1];
 wire [63:0] data_q [0:1];   // without the RAMs' write bypass (see the store bypass)
 reg         tag_we;
 reg         tag_way;
-reg   [8:0] tag_wa;
-reg  [12:0] tag_wd;
+reg   [9:0] tag_wa;
+reg  [11:0] tag_wd;
 
 // the RAM outputs are for the M-stage request (m_addr, or t_aq while the
 // table unit runs): read in S_IDLE in the previous cycle
@@ -136,11 +136,11 @@ always @(posedge clk) rd_ok <= st == S_IDLE;
 // request being served (the FSM and the LRU bit)
 wire        c_acc  = m_rd || m_wr || m_zl;
 wire        access = c_acc || t_rd;
-wire        hit0_c = rd_ok && tag_q[0][12] && tag_q[0][10:0] == m_addr[24:14];
-wire        hit1_c = rd_ok && tag_q[1][12] && tag_q[1][10:0] == m_addr[24:14];
+wire        hit0_c = rd_ok && tag_q[0][11] && tag_q[0][9:0] == m_addr[24:15];
+wire        hit1_c = rd_ok && tag_q[1][11] && tag_q[1][9:0] == m_addr[24:15];
 wire        hit_c  = hit0_c || hit1_c;
-wire        hit0_t = rd_ok && tag_q[0][12] && tag_q[0][10:0] == t_aq[24:14];
-wire        hit1_t = rd_ok && tag_q[1][12] && tag_q[1][10:0] == t_aq[24:14];
+wire        hit0_t = rd_ok && tag_q[0][11] && tag_q[0][9:0] == t_aq[24:15];
+wire        hit1_t = rd_ok && tag_q[1][11] && tag_q[1][9:0] == t_aq[24:15];
 wire        hit_t  = hit0_t || hit1_t;
 wire        hit1   = t_act ? hit1_t : hit1_c;
 wire        hit    = t_act ? hit_t : hit_c;
@@ -158,19 +158,19 @@ wire        zero_we = st == S_ZERO;
 
 genvar gw, gi;
 generate for (gw = 0; gw < 2; gw = gw + 1) begin : w
-	p8_bram #(.AW(9), .DW(13)) tags (
+	p8_bram #(.AW(10), .DW(12)) tags (
 		.clk(clk), .re(1'b1), .raddr(t_ra), .rdata(tag_q[gw]), .rdata_raw(),
 		.we(tag_we && (st == S_INIT || tag_way == gw)), .waddr(tag_wa), .wdata(tag_wd)
 	);
 	wire sel = (fill_we || zero_we) ? way == gw : (gw ? hit1_c : !hit1_c);
 	// the lanes' read address: kept once per way, so each select drives
 	// its way's 16 RAM blocks (the late E address meets one LUT)
-	(* keep = 1 *) wire [10:0] d_ra = st == S_IDLE ? (m_hold ? r_addr[13:3] : e_addr[13:3]) : {line, cnt[1:0]};
+	(* keep = 1 *) wire [11:0] d_ra = st == S_IDLE ? (m_hold ? r_addr[14:3] : e_addr[14:3]) : {line, cnt[1:0]};
 	for (gi = 0; gi < 8; gi = gi + 1) begin : lane
-		p8_bram #(.AW(11), .DW(8), .BYPASS(0)) ram (
+		p8_bram #(.AW(12), .DW(8), .BYPASS(0)) ram (
 			.clk(clk), .re(1'b1), .raddr(d_ra), .rdata(data_q[gw][gi*8 +: 8]), .rdata_raw(),
 			.we(sel && (fill_we || zero_we || (st_hit && be8[gi]))),
-			.waddr(fill_we ? {line, beat} : zero_we ? {line, cnt[1:0]} : m_addr[13:3]),
+			.waddr(fill_we ? {line, beat} : zero_we ? {line, cnt[1:0]} : m_addr[14:3]),
 			.wdata(fill_we ? mem_rdata[gi*8 +: 8] : zero_we ? 8'd0 : gi < 4 ? wd_lo[(gi%4)*8 +: 8] : m_wdata[(gi%4)*8 +: 8])
 		);
 	end
@@ -179,8 +179,8 @@ end endgenerate
 // least recently used way per set
 wire       lru_q;
 reg        lru_we, lru_wd;
-reg  [8:0] lru_wa;
-p8_bram #(.AW(9), .DW(1)) lru (
+reg  [9:0] lru_wa;
+p8_bram #(.AW(10), .DW(1)) lru (
 	.clk(clk), .re(1'b1), .raddr(t_ra), .rdata(lru_q), .rdata_raw(),
 	.we(lru_we), .waddr(lru_wa), .wdata(lru_wd)
 );
@@ -196,7 +196,7 @@ reg         sb_hit, sb_way;
 reg   [7:0] sb_be;
 reg  [31:0] sb_d, sb_lo;
 always @(posedge clk) begin
-	sb_hit <= st_hit && m_addr[13:3] == e_addr[13:3];
+	sb_hit <= st_hit && m_addr[14:3] == e_addr[14:3];
 	sb_way <= hit1_c;
 	sb_be  <= be8;
 	sb_d   <= m_wdata;
@@ -222,11 +222,11 @@ assign rdata64_0 = data_q[0];
 assign rdata64_1 = data_q[1];
 
 // the FSM's way (victim, line being zeroed or flushed)
-wire [12:0] f_tag  = way ? tag_q[1] : tag_q[0];
+wire [11:0] f_tag  = way ? tag_q[1] : tag_q[0];
 wire [63:0] f_data = way ? data_q[1] : data_q[0];
 // the tags and LRU bit read for the request, registered: on a miss they are
 // the missing line's set (S_TAG_CHK picks the victim from them)
-reg  [12:0] tq0, tq1;
+reg  [11:0] tq0, tq1;
 reg         lq;
 always @(posedge clk) begin
 	tq0 <= tag_q[0];
@@ -234,8 +234,8 @@ always @(posedge clk) begin
 	lq  <= lru_q;
 end
 // victim: an invalid way, else the LRU one
-wire        victim = !tq0[12] ? 1'b0 : !tq1[12] ? 1'b1 : lq;
-wire [12:0] v_tag  = victim ? tq1 : tq0;
+wire        victim = !tq0[11] ? 1'b0 : !tq1[11] ? 1'b1 : lq;
+wire [11:0] v_tag  = victim ? tq1 : tq0;
 
 always @* begin
 	tag_we  = 1'b0;
@@ -248,19 +248,19 @@ always @* begin
 	case (st)
 		S_INIT: begin
 			tag_we = 1'b1;
-			tag_wd = 13'd0;
+			tag_wd = 12'd0;
 			lru_we = 1'b1;
 			lru_wd = 1'b0;
 		end
 		S_IDLE: begin
 			// only the enable depends on the hit (late); a store is the CPU's
 			tag_way = hit1_c;
-			tag_wa  = m_addr[13:5];
-			tag_wd  = {2'b11, m_addr[24:14]};
-			tag_we  = st_hit && !(hit1_c ? tag_q[1][11] : tag_q[0][11]);
+			tag_wa  = m_addr[14:5];
+			tag_wd  = {2'b11, m_addr[24:15]};
+			tag_we  = st_hit && !(hit1_c ? tag_q[1][10] : tag_q[0][10]);
 			if (access && !m_zl && hit) begin
 				lru_we = 1'b1;
-				lru_wa = a_addr[13:5];
+				lru_wa = a_addr[14:5];
 				lru_wd = !hit1;
 			end
 		end
@@ -300,7 +300,7 @@ always @(posedge clk) begin
 	zl_done    <= 1'b0;
 	if (reset) begin
 		st       <= S_INIT;
-		line     <= 9'd0;
+		line     <= 10'd0;
 		way      <= 1'b0;
 		mem_req  <= 1'b0;
 		mem_rd   <= 1'b0;
@@ -311,29 +311,29 @@ always @(posedge clk) begin
 	end else begin
 		case (st)
 		S_INIT: begin
-			line <= line + 9'd1;
-			if (line == 9'h1ff) st <= S_IDLE;
+			line <= line + 10'd1;
+			if (line == 10'h3ff) st <= S_IDLE;
 		end
 		S_IDLE: begin
 			if (flush && !flush_done) begin
 				if (!wb_pend) begin
 					flushing <= 1'b1;
-					line     <= 9'd0;
+					line     <= 10'd0;
 					way      <= 1'b0;
 					st       <= S_FL_RD;
 				end
 			end else if (m_zl) begin
 				if (!zl_done && rd_ok && !wb_pend) begin
-					line <= m_addr[13:5];
-					mtag <= m_addr[24:14];
+					line <= m_addr[14:5];
+					mtag <= m_addr[24:15];
 					way  <= hit1_c;
 					zl   <= 1'b1;
 					cnt  <= 3'd0;
 					st   <= hit_c ? S_ZERO : S_TAG_CHK;
 				end
 			end else if (access && rd_ok && !hit && !wb_pend) begin
-				line    <= a_addr[13:5];
-				mtag    <= a_addr[24:14];
+				line    <= a_addr[14:5];
+				mtag    <= a_addr[24:15];
 				zl      <= 1'b0;
 				mem_req <= 1'b1;
 				st      <= S_TAG_CHK;
@@ -342,8 +342,8 @@ always @(posedge clk) begin
 		S_TAG_CHK: begin
 			way <= victim;
 			cnt <= 3'd0;
-			if (v_tag[12] && v_tag[11]) begin
-				vtag <= v_tag[10:0];
+			if (v_tag[11] && v_tag[10]) begin
+				vtag <= v_tag[9:0];
 				st   <= S_WB_RD;
 			end else if (zl) begin
 				st   <= S_ZERO;
@@ -400,8 +400,8 @@ always @(posedge clk) begin
 		S_FL_RD: st <= S_FL_CHK;
 		S_FL_CHK: begin
 			cnt <= 3'd0;
-			if (f_tag[12] && f_tag[11]) begin
-				vtag <= f_tag[10:0];
+			if (f_tag[11] && f_tag[10]) begin
+				vtag <= f_tag[9:0];
 				st   <= S_WB_RD;
 			end else begin
 				st <= S_FL_NEXT;
@@ -413,8 +413,8 @@ always @(posedge clk) begin
 			if (!way) begin
 				st <= S_FL_RD;
 			end else begin
-				line <= line + 9'd1;
-				if (line == 9'h1ff) begin
+				line <= line + 10'd1;
+				if (line == 10'h3ff) begin
 					flushing   <= 1'b0;
 					flush_done <= 1'b1;
 					st         <= S_IDLE;

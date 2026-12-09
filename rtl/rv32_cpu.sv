@@ -118,7 +118,7 @@ module rv32_cpu #(
 	input             if_valid,
 
 	// data memory
-	output     [13:0] de_addr,   // E-stage effective address, bits 13-0 (the D$ read address)
+	output     [14:0] de_addr,   // E-stage effective address, bits 14-0 (the D$ read address)
 	output     [13:0] ra_addr,   // its word address in the PICO-8 RAM (the CPU's copy)
 	output     [31:0] dm_addr,
 	output            dm_rd,
@@ -422,7 +422,7 @@ wire [31:0] fb = e_fbm ? m_result : e_fbw ? w_result : e_b;
 // in front of RAM blocks spread over the chip: they get copies of their
 // own (kept), placed next to their adders, rather than sharing fa with the
 // ALU, the branch compare and the M registers (~20 loads per bit).
-(* keep = 1 *) wire [13:0] fa_d = e_fam ? m_result[13:0] : e_faw ? w_result[13:0] : e_a[13:0];
+(* keep = 1 *) wire [14:0] fa_d = e_fam ? m_result[14:0] : e_faw ? w_result[14:0] : e_a[14:0];
 (* keep = 1 *) wire [15:0] fa_p = e_fam ? m_result[15:0] : e_faw ? w_result[15:0] : e_a[15:0];
 
 wire [31:0] op1 = e_op1pc ? e_pc : e_op1zero ? 32'd0 : fa;
@@ -616,7 +616,7 @@ end
 assign bht_wd = bht_agree ? (bht_old == 2'd0 ? 2'd0 : bht_old - 2'd1) : (bht_old == 2'd3 ? 2'd3 : bht_old + 2'd1);
 
 // the D$ read address: its own add (e_addr feeds M and the jump target)
-wire [13:0] da_sum = fa_d + e_imm[13:0];
+wire [14:0] da_sum = fa_d + e_imm[14:0];
 assign de_addr = da_sum;
 
 // The PICO-8 RAM has a read copy for the CPU alone, read with E's address

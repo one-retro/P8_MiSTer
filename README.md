@@ -116,7 +116,7 @@ No SDRAM module is needed: the core uses 32 MiB of the HPS DDR3, and
 | `rtl/p8_pix.sv` | pixel unit: runs `p8.pset` / `p8.pget` in plain draw state, from its copy of the draw state (see `docs/hardware.md`) |
 | `rtl/p8_icache.sv` | 64 KiB 2-way (LRU) I$, 32-byte lines, predecoded branch targets |
 | `rtl/p8_tunit.sv` | table unit: runs `p8.hfind` (hash-part lookup of a string or number key) through the D$, 64 bits per access, with a 256-entry lookup cache of where keys were found |
-| `rtl/p8_dcache.sv` | 32 KiB 2-way (LRU) write-back D$, 32-byte lines (a dirty victim goes to a buffer and is written back after the fill), write-back-all for FENCE.I, line zeroing for `p8.zline` |
+| `rtl/p8_dcache.sv` | 64 KiB 2-way (LRU) write-back D$, 32-byte lines (a dirty victim goes to a buffer and is written back after the fill), write-back-all for FENCE.I, line zeroing for `p8.zline` |
 | `rtl/p8_ddr_arb.sv` | DDR3 (Avalon, 64-bit) arbiter: D$, I$, loader |
 | `rtl/p8_loader.sv` | HPS downloads into DDR: `boot.rom` / `boot1.rom` (the BIOS) at address 0, the OSD's carts into the cart buffer (or a `.p8c` at 0 without the BIOS) |
 | `rtl/p8_blit.sv` | blitter: sprite blits, map rows (reads the tile numbers and flags itself), sspr, fills and glyphs in PICO-8 RAM, 8 pixels per access (sspr 1 pixel per cycle); the CPU waits for each operation (MMIO 0x100-0x1bb) |

@@ -12,8 +12,8 @@ only and the circle without its repeated spans, with the CRT scale's
 per-mode video timing (2026-11-26; seeds 1-6), with the pixel unit
 (`p8.pset` / `p8.pget`) and the blitter's first line op, with the line
 op's word address registered (seeds 1-6), with the pixel unit's bitplane
-mask 0 fix (1.2's first release candidate), and as built now (`p8.fmul`
-on the divider; seeds 1-6):
+mask 0 fix (1.2's first release candidate), as released in 1.2
+(`p8.fmul` on the divider), and with the 64 KiB D$ (2026-12-08):
 
 | seed       | 1      | 2      | 3      | 4      | 5      | 6      | 7      | 8      | 9      | 10     | 11     |
 |------------|--------|--------|--------|--------|--------|--------|--------|--------|--------|--------|--------|
@@ -28,7 +28,8 @@ on the divider; seeds 1-6):
 | pixel unit | +0.079 | -0.364 | -0.425 | -0.537 | +0.074 | +0.434 |        |        |        |        |        |
 | line op    | +0.192 | -0.369 | -0.711 | -0.294 | -0.134 | -0.283 |        |        |        |        |        |
 | mask 0     | -0.204 | +0.321 | -0.274 | -0.598 | -0.039 | -0.289 | +0.126 | +0.173 | +0.175 | +0.277 | -0.217 |
-| now        | -0.050 | -0.461 | -0.034 | -0.319 | -0.199 | +0.435 |        |        |        |        |        |
+| 1.2        | -0.050 | -0.461 | -0.034 | -0.319 | -0.199 | +0.435 | +0.418 | -0.145 | -0.565 | -0.205 | -0.236 |
+| D$ 64 KiB  | -0.317 | -0.243 | -0.189 | +0.049 | -0.088 | -0.182 | -1.073 | -0.161 | -0.529 | -0.105 | +0.268 |
 
 The timing work took the mean from -0.18 to +0.02 ns (7 seeds of 11
 passing instead of 4); the memory system gave back 0.07 ns of it (mean
@@ -59,10 +60,22 @@ the select from registered one-hot terms 0.3 ns (-0.32 ns, none passing;
 M's multiplier into W failed at 7 of 12 seeds against 1 before). On the
 divider, with a multiplier of its own on the divider's registered
 operands (a cycle more), it costs nothing measurable: mean -0.10 ns over
-seeds 1-6 against -0.18 ns for the RTL before it, 1 of 6 passing. The
-project builds with seed 6 (+0.435 ns setup, +0.160 ns hold, HDMI +0.613
-ns setup) at BUILD_DATE 261205; the next RTL change will likely need a new
-seed. The date is in the netlist (the framework's "V,v" config string):
+seeds 1-6 against -0.18 ns for the RTL before it, 1 of 6 passing; 1.2
+over seeds 1-12: mean -0.10 ns, median -0.17 ns, 3 passing (seed 12
++0.214). The 64 KiB D$ (twice the sets, the set index a bit wider, a tag
+bit less; 438 of 553 RAM blocks against 404) costs nothing measurable:
+mean -0.22 ns over seeds 1-12, median -0.17 ns, 2 passing (seed 12
+-0.119). The difference in the mean is seed 7 (-1.073 ns), the forwarding
+loop through the ALU into M's result, which is 1.2's worst path too
+(-0.565 ns at its seed 9). The D$ RAM's load data into W, near the top
+in 1.2, drops out of the worst paths; forwarding from W into the D$ RAM
+address reaches -0.42 ns. rv32sim: 1.9% fewer cycles on the 163 heavy
+carts (101 better, none worse). With a way prediction like the I$'s (an
+MRU bit per set read with the data, a replay when it is wrong): mean
+-0.16 ns, median -0.11 ns, 3 passing, but only 1.2% fewer cycles, and
+the framework's HDMI clock failed at seeds 5 and 6 (-0.291, -0.161 ns).
+1.2 builds with seed 6 (+0.435 ns setup, +0.160 ns hold, HDMI +0.613
+ns setup) at BUILD_DATE 261205; the 64 KiB D$ needs a new seed. The date is in the netlist (the framework's "V,v" config string):
 at 261204 seed 6 fails by 0.625 ns. `make core` dates the core by its
 sources' last commit, so search seeds with that date (the day the seed is
 committed) and the Makefile's flow. Check every

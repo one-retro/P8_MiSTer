@@ -7,8 +7,8 @@
 #include "macros.h"
 
 #define REGION 0x00200000
-#define NWORDS 16384          // 64 KiB
-#define WAYSZ  0x4000         // 16 KiB: one way of the D$ (same set)
+#define NWORDS 32768          // 128 KiB
+#define WAYSZ  0x8000         // 32 KiB: one way of the D$ (same set)
 
 .macro CHK reg, exp
   addi gp, gp, 1

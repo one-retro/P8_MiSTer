@@ -117,7 +117,7 @@ wire [31:0] if_addr, if_data, if_data0, if_data1;
 wire  [3:0] if_way;
 wire        if_valid, if_adv, if_ren, if_reread;
 wire [28:0] if_pre0, if_pre1;
-wire [13:0] de_addr;
+wire [14:0] de_addr;
 wire [31:0] dm_addr, dm_wdata;
 wire        dm_rd, dm_wr, dm_fencei, dm_hfind, dm_hnum, dm_pix, dm_zline;
 wire [31:0] dm_hkey, p8heap;

@@ -23,10 +23,10 @@
 #define C_JALR   0xc1e
 #define C_HFIND  0xc1f
 
-// a set of the D$ (32 KiB, 2-way: 16 KiB apart), far from the program
+// a set of the D$ (64 KiB, 2-way: 32 KiB apart), far from the program
 #define DA 0x00100000
-#define DB 0x00104000
-#define DC 0x00108000
+#define DB 0x00108000
+#define DC 0x00110000
 
 .macro CHK reg, exp
   addi gp, gp, 1
