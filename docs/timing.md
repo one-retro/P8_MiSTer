@@ -103,7 +103,11 @@ setup, +0.241 ns hold, HDMI +0.130 ns setup) at 261209, where 3 of seeds
 1-24 pass (10, 21, 23; mean -0.29 ns); the RTL review's changes with
 seed 3 (+0.361 ns setup, +0.150 ns hold, HDMI +0.541 ns setup) at
 261212, where 4 of seeds 1-12 pass (1, 3, 4, 5; mean -0.12 ns, median
--0.12 ns). The date is in the netlist (the
+-0.12 ns); with the 128 KiB I$ and the blitter's draw palette seed 7
+(+0.013 ns setup, +0.245 ns hold, HDMI +0.554 ns setup) at 261212, the
+only one of seeds 1-12 that passes (mean -0.33 ns, median -0.35 ns: the
+fetch loop into the I$ RAMs' addresses, 244 blocks, fails at 8 of 12;
+it was -0.16 ns at 261205). The date is in the netlist (the
 framework's "V,v" config string): at 261204 seed 6 fails by 0.625 ns.
 `make core` dates the core by its sources' last commit, so search seeds
 with that date (the day the seed is committed) and the Makefile's flow.
