@@ -343,6 +343,8 @@ wire        blt_busy, blt_hold;
 p8_blit blit (
 	.clk(clk), .reset(cpu_reset),
 	.mmio_wr_in(mmio_wr), .mreg_in(mreg), .wdata_in(dm_wdata), .id(blt_id), .status(blt_busy), .hold(blt_hold),
+	.sn_we(blt_we || p8_we), .sn_wa(blt_we ? blt_waddr : dm_addr[15:2]), .sn_be(blt_we ? 4'hf : dm_be),
+	.sn_wd(blt_we ? blt_wdata : dm_wdata),
 	.own(blt_own), .raddr(blt_raddr), .rdata(p8_qr),
 	.we(blt_we), .waddr(blt_waddr), .wdat(blt_wdata)
 );

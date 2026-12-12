@@ -59,6 +59,13 @@ module p8_blit (
 	output            status,      // CTRL read: busy
 	output            hold,        // running or about to (registers only): the SoC holds the CPU's RAM accesses
 
+	// PICO-8 RAM writes (word address, byte enables), for the copy of the
+	// draw palette
+	input             sn_we,
+	input      [13:0] sn_wa,
+	input       [3:0] sn_be,
+	input      [31:0] sn_wd,
+
 	// PICO-8 RAM ports (owned while `own`)
 	output reg        own,
 	output reg [13:0] raddr,
@@ -74,8 +81,39 @@ localparam OP_BLIT = 4'd1, OP_FILL = 4'd2, OP_GLYPH = 4'd3, OP_SSPR = 4'd4, OP_M
 // magic in 31-16, features in 15-0: blit, fill, glyph, sspr, map, tline,
 // circle, oval, line; bit 9 (not an operation): stores to the registers
 // wait while an operation runs (p8_soc.sv blt_wst), so the CPU need not
-// poll CTRL before the next one
-assign id = {16'hb17e, 16'h03ff};
+// poll CTRL before the next one; bit 10: CTRL bit 4 loads PAL from the
+// draw palette (below)
+assign id = {16'hb17e, 16'h07ff};
+
+// The draw palette (0x5f00-0x5f0f), kept from the writes to PICO-8 RAM
+// (registered first, like p8_pix's draw state): per colour whether its
+// byte has a high-nibble bit (transparent) and its low nibble. A CTRL
+// write with bit 4 loads PAL with the table software would write for it
+// (mister_p8 p8_gfx::blitter::draw_pal): 0xf0 for a transparent colour,
+// else the low nibble. A palette store before the CTRL store reaches the
+// copy in time: the copy is written two cycles after the store, PAL with
+// the CTRL write's register stage.
+reg        dp_v;
+reg  [1:0] dp_wi;
+reg  [3:0] dp_be;
+reg [31:0] dp_wd;
+reg  [4:0] dpal [0:15];
+integer dpi;
+initial for (dpi = 0; dpi < 16; dpi = dpi + 1) dpal[dpi] = 5'd0;
+always @(posedge clk) begin
+	dp_v  <= sn_we && sn_wa[13:2] == 12'h5f0;
+	dp_wi <= sn_wa[1:0];
+	dp_be <= sn_be;
+	dp_wd <= sn_wd;
+	if (dp_v)
+		for (dpi = 0; dpi < 4; dpi = dpi + 1)
+			if (dp_be[dpi]) dpal[{dp_wi, dpi[1:0]}] <= {|dp_wd[8 * dpi + 4 +: 4], dp_wd[8 * dpi +: 4]};
+end
+wire [127:0] dp_tab;
+genvar dpg;
+generate for (dpg = 0; dpg < 16; dpg = dpg + 1) begin : dpt
+	assign dp_tab[8 * dpg +: 8] = dpal[dpg][4] ? 8'hf0 : {4'h0, dpal[dpg][3:0]};
+end endgenerate
 
 // ---------------------------------------------------------------- registers
 
@@ -131,6 +169,7 @@ always @(posedge clk) begin
 		if (mreg >= 10'h060 && mreg <= 10'h068) r_tl[mreg - 10'h060] <= wdata;
 		if (mreg >= 10'h069 && mreg <= 10'h06b) r_cr[mreg - 10'h069] <= wdata;
 		if (mreg >= 10'h06c && mreg <= 10'h06e) r_ov[mreg - 10'h06c] <= wdata;
+		if (mreg == 10'h041 && wdata[4]) r_pal <= dp_tab;
 		case (mreg)
 			10'h042: r_dst  <= wdata[17:0];
 			10'h043: r_size <= wdata;
