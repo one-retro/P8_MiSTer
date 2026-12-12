@@ -7,7 +7,7 @@
 //   0 ID    R: "APU" << 8 | version (decoded in p8_soc); W: a pair of wave
 //           table samples: 15-0 two signed bytes (the even one low), 20-16
 //           the pair, 23-21 the table (at once, not queued: write it idle)
-//   1 CTRL  W: queue an operation with the registers below: 4-0 samples
+//   1 CTRL  W: queue an operation with the registers below: 6-0 samples
 //              - 1, 9-8 op (0 RUN, 1 PUSH, 2 READ, 3 RESET)
 //           R: bit 0 busy, bit 1 the queue is full
 //   2 INC   oscillator phase step per sample (one cycle = 1 << 24)
@@ -29,9 +29,10 @@
 // waveform instruments).
 //
 // RUN n: the channel's oscillator and effects for n samples, added to the
-// accumulator (32 samples). PUSH n: accumulator samples 0..n-1, clamped,
-// to the audio FIFO, and cleared. READ: all 32, clamped, to the ACC
-// output, and cleared. RESET: everything to its initial state (also after
+// accumulator (128 samples; version 3, 32 before: the firmware's blocks
+// in which nothing changes are up to 128 samples). PUSH n: accumulator
+// samples 0..n-1, clamped, to the audio FIFO, and cleared. READ: the first
+// 32, clamped, to the ACC output, and cleared. RESET: everything to its initial state (also after
 // `reset`).
 //
 // The firmware's model, which defines every step and the cycles each
@@ -132,7 +133,7 @@ reg [31:0] e_inc, e_inc2;
 reg [21:0] e_voice;
 reg [27:0] e_noise;
 reg [31:0] e_fx;
-wire [4:0] e_last  = e_ctrl[4:0];
+wire [6:0] e_last  = e_ctrl[6:0];
 wire [2:0] v_wave  = e_voice[2:0];
 wire [2:0] v_wave2 = e_voice[5:3];
 wire       v_buzz  = e_voice[6];
@@ -206,10 +207,11 @@ p8_bram #(.AW(8), .DW(16), .BYPASS(0)) tables (
 // accumulator
 wire [31:0] a_q;
 reg         a_we;
-reg   [4:0] a_wa;
+reg   [6:0] a_wa;
 reg  [31:0] a_wd;
-p8_bram #(.AW(5), .DW(32), .BYPASS(1), .MLAB(1)) acc (
-	.clk(clk), .re(1'b1), .raddr(cnt[4:0]), .rdata(a_q), .rdata_raw(),
+// (an M10K: 128 x 32)
+p8_bram #(.AW(7), .DW(32), .BYPASS(1)) acc (
+	.clk(clk), .re(1'b1), .raddr(cnt[6:0]), .rdata(a_q), .rdata_raw(),
 	.we(a_we), .waddr(a_wa), .wdata(a_wd)
 );
 
@@ -560,10 +562,10 @@ always @(posedge clk) begin
 	end
 	S_A1: begin
 		a_we <= 1'b1;
-		a_wa <= cnt[4:0];
+		a_wa <= cnt[6:0];
 		a_wd <= $signed(a_q) + (fx_on ? fout : xs);
 		cnt  <= cnt + 13'd1;
-		st <= cnt[4:0] == e_last ? S_WB : S_SMP;
+		st <= cnt[6:0] == e_last ? S_WB : S_SMP;
 	end
 	S_WB: begin
 		os_we <= v_on;
@@ -579,10 +581,10 @@ always @(posedge clk) begin
 	S_P1: st <= S_P2;
 	S_P2: if (push_ok) begin
 		a_we <= 1'b1;
-		a_wa <= cnt[4:0];
+		a_wa <= cnt[6:0];
 		a_wd <= 32'd0;
 		cnt  <= cnt + 13'd1;
-		st <= cnt[4:0] == e_last ? S_IDLE : S_P1;
+		st <= cnt[6:0] == e_last ? S_IDLE : S_P1;
 	end
 	S_R1: st <= S_R2;
 	S_R2: begin
@@ -590,7 +592,7 @@ always @(posedge clk) begin
 		ob_wa <= cnt[4:0];
 		ob_wd <= clamp16({{8{a_q[31]}}, a_q});
 		a_we <= 1'b1;
-		a_wa <= cnt[4:0];
+		a_wa <= cnt[6:0];
 		a_wd <= 32'd0;
 		cnt  <= cnt + 13'd1;
 		st <= cnt[4:0] == 5'd31 ? S_IDLE : S_R1;
@@ -601,9 +603,9 @@ always @(posedge clk) begin
 		l_we <= 1'b1;
 		l_wa <= cnt[11:0];
 		l_wd <= 16'd0;
-		if (cnt < 13'd32) begin
+		if (cnt < 13'd128) begin
 			a_we <= 1'b1;
-			a_wa <= cnt[4:0];
+			a_wa <= cnt[6:0];
 			a_wd <= 32'd0;
 		end
 		os_we <= cnt < 13'd8;  os_wa <= cnt[2:0]; os_wd <= 84'd0;

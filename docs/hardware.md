@@ -54,7 +54,7 @@ to address 0. Every download holds the CPU in reset and restarts it at 0.
 | 0x100 | BLT_ID    | R   | blitter: `0xb17e` in bits 31-16, feature bits in 15-0 (1 blit, 2 fill, 4 glyph, 8 sspr, 16 map, 32 tline, 64 circle, 128 oval, 256 line; 512: stores to the blitter's registers wait while it runs, see below; 1024: CTRL bit 4 loads PAL from the draw palette); 0 = no blitter. The BIOS and its runtime come with the core: no older layouts |
 | 0x104 | BLT_CTRL  | R/W | blitter: write an operation (bits 3-0: 1 blit, 2 fill, 3 glyph, 4 sspr, 5 map row, 6 tline, 7 circle, 8 oval, 9 line) to start it; bit 4: first load PAL from the draw palette (0x5f00-0x5f0f: 0xf0 for a colour whose byte has a high-nibble bit, else its low nibble; the blitter keeps a copy from the writes to PICO-8 RAM); read: bit 0 busy |
 | 0x108 - 0x1cf | BLT_* | W | blitter operation registers (below) |
-| 0x200 | APU_ID    | R   | audio unit: `0x415055` ("APU") in bits 31-8, version in 7-0; 0 = no audio unit |
+| 0x200 | APU_ID    | R   | audio unit: `0x415055` ("APU") in bits 31-8, version in 7-0 (2: wave tables; 3: RUN and PUSH of up to 128 samples); 0 = no audio unit |
 | 0x204 - 0x21f | APU_* | R/W | audio unit registers (below) |
 
 ## Pixels (`p8.pset`, `p8.pget`)
@@ -206,7 +206,7 @@ write in the same cycle goes first).
 | offset | name | meaning |
 |---|---|---|
 | 0x200 | ID    | R: `0x415055` << 8 \| version (2); W: a pair of wave table samples: 15-0 two signed bytes (the even one low), 20-16 the pair, 23-21 the table (takes effect at once, not queued: write it while the unit is idle) |
-| 0x204 | CTRL  | W: queue an operation: 4-0 samples - 1, 9-8 op (0 RUN, 1 PUSH, 2 READ, 3 RESET), with INC..FX as they are now; R: bit 0 busy (an operation queued, running, or being written), bit 1 the queue is full (253 entries waiting) |
+| 0x204 | CTRL  | W: queue an operation: 6-0 samples - 1 (RUN and PUSH up to 128, READ 32), 9-8 op (0 RUN, 1 PUSH, 2 READ, 3 RESET), with INC..FX as they are now; R: bit 0 busy (an operation queued, running, or being written), bit 1 the queue is full (253 entries waiting) |
 | 0x208 | INC   | oscillator phase step per sample (one cycle = 1 << 24) |
 | 0x20c | INC2  | the detune wave's phase step |
 | 0x210 | VOICE | 2-0 wave, 5-3 detune wave, 6 buzz, 7 detune, 9-8 noise kind (0 pitched, 1 white, 2 brown), 18-10 volume (0-256), 19 the channel's second oscillator, 20 voice on, 21 wave table 2-0 instead of a waveform |
