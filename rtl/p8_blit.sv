@@ -72,8 +72,10 @@ localparam OP_BLIT = 4'd1, OP_FILL = 4'd2, OP_GLYPH = 4'd3, OP_SSPR = 4'd4, OP_M
            OP_LINE = 4'd9;
 
 // magic in 31-16, features in 15-0: blit, fill, glyph, sspr, map, tline,
-// circle, oval, line
-assign id = {16'hb17e, 16'h01ff};
+// circle, oval, line; bit 9 (not an operation): stores to the registers
+// wait while an operation runs (p8_soc.sv blt_wst), so the CPU need not
+// poll CTRL before the next one
+assign id = {16'hb17e, 16'h03ff};
 
 // ---------------------------------------------------------------- registers
 
