@@ -103,8 +103,9 @@ returns them from `stat(200)`-`stat(215)`.
 | 0xc1e | JALR redirects (an offset JALR: 2 bubbles; a mispredicted target: 3) |
 | 0xc1f | `p8.hfind` lookups |
 
-Fill cycles / fills is the DDR read latency plus the 4 beats and a cycle
-or two of the cache's own.
+Fill cycles / fills is the DDR read latency plus the beats (8 for an I$
+line of 64 bytes, 4 for a D$ line of 32) and a cycle or two of the
+cache's own.
 
 ## Blitter (0x100-0x1cf)
 
@@ -130,9 +131,11 @@ layers, the sprite flags) are on the screen, for wide/tall/inverted/solid-backgr
 diagonal `tline`s and those over larger maps, short spans, single pixels,
 and out-of-range coordinates (huge `sspr` sizes, negative source sizes).
 
-The CPU writes the registers and the operation to BLT_CTRL and goes on;
-before writing the next operation's registers it polls BLT_CTRL until the
-blitter is idle (one operation at a time, no queue). While busy the
+The CPU writes the registers and the operation to BLT_CTRL and goes on
+(one operation at a time, no queue). A store to the blitter's registers
+(0x100-0x1ff) while it runs waits for it (the SoC replays it, without
+effect, until the blitter is done), so software need not poll BLT_CTRL
+before writing the next operation's registers. While busy the
 blitter owns PICO-8 RAM (its write port, and the read port of the copy the
 vblank copy also reads; the CPU reads a copy of its own): the SoC holds
 the CPU's loads and stores to it, from the cycle after the CTRL store

@@ -287,7 +287,7 @@ reg  [13:0] p1_addr;
 wire [31:0] rb_q;
 
 // row buffer: 16 sheet words, read at the pixel's column (data in P1)
-p8_bram #(.AW(4), .DW(32), .BYPASS(0)) rowbuf (
+p8_bram #(.AW(4), .DW(32), .BYPASS(0), .MLAB(1)) rowbuf (
 	.clk(clk), .re(1'b1), .raddr(c[6:3]), .rdata(rb_q), .rdata_raw(),
 	.we(ld_v), .waddr(ld_w), .wdata(rdata)
 );

@@ -13,7 +13,8 @@ per-mode video timing (2026-11-26; seeds 1-6), with the pixel unit
 (`p8.pset` / `p8.pget`) and the blitter's first line op, with the line
 op's word address registered (seeds 1-6), with the pixel unit's bitplane
 mask 0 fix (1.2's first release candidate), as released in 1.2
-(`p8.fmul` on the divider), and with the 64 KiB D$ (2026-12-08):
+(`p8.fmul` on the divider), with the 64 KiB D$ (2026-12-08), and with
+the changes of the RTL review (2026-12-11):
 
 | seed       | 1      | 2      | 3      | 4      | 5      | 6      | 7      | 8      | 9      | 10     | 11     |
 |------------|--------|--------|--------|--------|--------|--------|--------|--------|--------|--------|--------|
@@ -30,6 +31,7 @@ mask 0 fix (1.2's first release candidate), as released in 1.2
 | mask 0     | -0.204 | +0.321 | -0.274 | -0.598 | -0.039 | -0.289 | +0.126 | +0.173 | +0.175 | +0.277 | -0.217 |
 | 1.2        | -0.050 | -0.461 | -0.034 | -0.319 | -0.199 | +0.435 | +0.418 | -0.145 | -0.565 | -0.205 | -0.236 |
 | D$ 64 KiB  | -0.317 | -0.243 | -0.189 | +0.049 | -0.088 | -0.182 | -1.073 | -0.161 | -0.529 | -0.105 | +0.268 |
+| review     | -0.134 | -0.842 | +0.117 | -0.184 | -0.294 | +0.017 | -0.229 | +0.222 | +0.178 | -0.502 | +0.024 |
 
 The timing work took the mean from -0.18 to +0.02 ns (7 seeds of 11
 passing instead of 4); the memory system gave back 0.07 ns of it (mean
@@ -74,6 +76,27 @@ carts (101 better, none worse). With a way prediction like the I$'s (an
 MRU bit per set read with the data, a replay when it is wrong): mean
 -0.16 ns, median -0.11 ns, 3 passing, but only 1.2% fewer cycles, and
 the framework's HDMI clock failed at seeds 5 and 6 (-0.291, -0.161 ns).
+The RTL review's changes (2026-12-11: the D$ copies a dirty victim while
+the fill's read is under way, 64-byte I$ lines in 8-beat bursts, the
+DDR arbiter parked on the I$, 4K branch counters, the divider skipping a
+quotient's leading zero digits, returns corrected in D by a return
+stack, the APU's and the blitter's small RAMs in MLABs, BLT_CTRL stores
+waiting for the blitter) cost nothing measurable either, if anything
+the opposite: mean -0.13 ns over seeds 1-12 at BUILD_DATE 261205, median
+-0.06 ns, 6 passing (seed 12 +0.049), against -0.22 ns, -0.17 ns and 2
+for the 64 KiB D$. Two first versions added a path each, both through
+retiming: the divider's bit lengths, from E's function bits, moved E's
+registers into them (I$ RAM -> the bit length, -0.29 ns at 5 of 6
+seeds; they now come from the divider's own operand registers, the skip
+a cycle later), and the return stack's push and pop went through the D$
+hit's replay (D$ tags -> the stack, -0.35 ns at 5 of 6; now registered
+without it and applied a cycle later, the pending update forwarded to
+the next return). The worst paths are the usual ones (the forwarding
+loop through the ALU into M's result, -0.842 ns at seed 2; W into the
+PICO-8 RAM address; the fetch redirect into E's operands). 429 of 553
+RAM blocks (9 fewer: the I$ tags of 512 sets fit a block each), 45% of
+the ALMs. rv32sim: 3.7% fewer cycles over 748 carts (3.0% on the 169
+heavy ones), 727 better by over 1%, 1 worse.
 1.2 builds with seed 6 (+0.435 ns setup, +0.160 ns hold, HDMI +0.613
 ns setup) at BUILD_DATE 261205; the 64 KiB D$ with seed 23 (+0.093 ns
 setup, +0.241 ns hold, HDMI +0.130 ns setup) at 261209, where 3 of seeds
@@ -164,8 +187,8 @@ count per cycle in turn (16 32-bit counters in registers and their 16:1
 read mux into M cost the forwarding loop 0.15-0.4 ns). What did not:
 going back to the radix-2 divider (every seed of 1-6 worse, by 0.5 ns on
 average: the change moved the whole placement) and one PICO-8 RAM address
-add per byte lane. A 128 KiB I$ (`SB = 11`: twice the RAM blocks on the
-fetch address, 525 of 553 in all) failed the fetch loop on every seed of
+add per byte lane. A 128 KiB I$ (32-byte lines, `SB = 11`: twice the RAM
+blocks on the fetch address, 525 of 553 in all) failed the fetch loop on every seed of
 1-6, by 0.17-0.63 ns.
 
 Tried and dropped on 2026-11-24 (evening), to win back margin on the

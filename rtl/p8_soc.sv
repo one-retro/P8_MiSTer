@@ -320,8 +320,12 @@ end endgenerate
 reg  [63:0] cycles;
 wire [31:0] vcount;
 wire [11:0] au_level;
-wire        mmio_wr = dm_wr && m_mmio;
 wire  [9:0] mreg    = dm_addr[11:2];
+// a store to the blitter's registers (0x100-0x1ff) while it runs waits: it
+// is replayed (and has no effect) until the blitter is done, so software
+// need not poll BLT_CTRL first (registers only: blt_hold, the M address)
+wire        blt_wst = dm_wr && m_mmio && mreg[9:6] == 4'd1 && blt_hold;
+wire        mmio_wr = dm_wr && m_mmio && !blt_wst;
 assign ld_bios_wr = mmio_wr && mreg == 10'h018;
 
 always @(posedge clk) begin
@@ -359,7 +363,7 @@ end
 
 // Keyboard: a FIFO of hps_io key events {pressed, extended, code}. KEY
 // reads the oldest ({valid, 21'd0, event}); writing KEY drops it.
-reg  [9:0] kq [0:15];
+(* ramstyle = "MLAB" *) reg [9:0] kq [0:15];
 reg  [4:0] kq_wp = 5'd0, kq_rp = 5'd0;
 reg        key_tog = 1'b0;
 wire       kq_empty = kq_wp == kq_rp;
@@ -544,8 +548,9 @@ always @* begin
 		// replayed while the blitter runs (from its start)
 		dm_ready = !blt_hold;
 	else
-		// MMIO: a load is replayed once and takes the registered value
-		dm_ready = !dm_rd || mmio_pend;
+		// MMIO: a load is replayed once and takes the registered value; a
+		// store to the blitter while it runs is replayed
+		dm_ready = (!dm_rd || mmio_pend) && !blt_wst;
 end
 
 

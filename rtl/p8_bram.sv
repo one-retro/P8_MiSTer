@@ -8,12 +8,14 @@
 // after the read, on registered addresses, in parallel with the RAM access
 // (raddr is often late). `rdata_raw` is the RAM output without the bypass,
 // for a reader that is never served in the cycle after a write to its
-// address (it skips the compare and mux).
+// address (it skips the compare and mux). MLAB = 1 puts a small RAM in LUT
+// RAM (its read still registered) instead of a whole M10K.
 
 module p8_bram #(
 	parameter AW = 10,
 	parameter DW = 8,
 	parameter BYPASS = 1,
+	parameter MLAB = 0,
 	parameter INIT = ""      // optional $readmemh file with the initial contents
 ) (
 	input               clk,
@@ -35,10 +37,22 @@ reg [AW-1:0] ra_q, wa_q;
 reg          we_q;
 reg [DW-1:0] byp_d;
 
+// (`mem` stays the M10K's name: the testbench reads PICO-8 RAM through it)
+generate if (MLAB) begin : g
+	(* ramstyle = "MLAB, no_rw_check" *) reg [DW-1:0] lmem [0:(1<<AW)-1];
+	always @(posedge clk) begin
+		if (we) lmem[waddr] <= wdata;
+		if (re) q <= lmem[raddr];
+	end
+end else begin : g
+	always @(posedge clk) begin
+		if (we) mem[waddr] <= wdata;
+		if (re) q <= mem[raddr];
+	end
+end endgenerate
+
 always @(posedge clk) begin
-	if (we) mem[waddr] <= wdata;
 	if (re) begin
-		q     <= mem[raddr];
 		ra_q  <= raddr;
 		wa_q  <= waddr;
 		we_q  <= we;

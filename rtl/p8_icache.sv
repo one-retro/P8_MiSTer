@@ -1,4 +1,4 @@
-// Instruction cache: 64 KiB, 2-way set associative (LRU), 32-byte lines,
+// Instruction cache: 64 KiB, 2-way set associative (LRU), 64-byte lines,
 // RAMs written 64 bits at a time and read 32 (each with its predecode).
 //
 // Predecode: a line fill also stores, per instruction, what the CPU's
@@ -28,8 +28,9 @@
 // otherwise keep their output. They may be read on a miss too: the FSM
 // re-reads q_addr before `valid` is high again (S_DONE). `reread` says the
 // FSM is in S_DONE: the CPU then presents q_addr (its d_pc) as `addr`,
-// unless it redirects. A miss starts a line fill from DDR (4 x 64-bit
-// burst); `valid` stays low until the line is present (S_DONE re-reads
+// unless it redirects. A miss starts a line fill from DDR (8 x 64-bit
+// burst: the DDR latency is most of a fill, and code runs on in
+// sequence); `valid` stays low until the line is present (S_DONE re-reads
 // q_addr). A redirect may come during a fill: the fill goes on and S_DONE
 // reads the new address.
 //
@@ -71,8 +72,9 @@ module p8_icache #(
 	input             mem_rvalid
 );
 
-// set index bits (1024 sets x 2 ways x 32 bytes) and tag bits (byte address [24:5+SB])
-localparam SB = 10, TB = 20 - SB;
+// line bits (64 bytes), set index bits (512 sets x 2 ways x 64 bytes) and
+// tag bits (byte address [24:LB+SB]); BB: bits of the beat in a line
+localparam LB = 6, SB = 9, TB = 25 - LB - SB, BB = LB - 3;
 
 localparam S_INIT = 3'd0, S_IDLE = 3'd1, S_REQ = 3'd2, S_FILL = 3'd3, S_LAST = 3'd4, S_DONE = 3'd5;
 
@@ -80,12 +82,12 @@ reg  [2:0] st;
 reg [31:0] q_addr;
 reg [SB-1:0] sweep;
 reg        inv_run;
-reg [19:0] line;       // byte address [24:5] of the line being filled
+reg [24-LB:0] line;    // byte address [24:LB] of the line being filled
 reg        way;        // way being filled
-reg  [1:0] beat;
+reg [BB-1:0] beat;
 // the DDR beat received last cycle, written to the line now
 reg        f_we;
-reg  [1:0] f_beat;
+reg [BB-1:0] f_beat;
 reg [63:0] f_data;
 
 
@@ -98,7 +100,7 @@ always @(posedge clk) begin
 	st_idle_q <= st == S_IDLE;
 	pm     <= {st == S_DONE && st_idle_q,
 	           st == S_REQ || st == S_FILL,
-	           st == S_FILL && mem_rvalid && beat == 2'd3};
+	           st == S_FILL && mem_rvalid && &beat};
 	f_we   <= st == S_FILL && mem_rvalid;
 	f_beat <= beat;
 	f_data <= mem_rdata;
@@ -156,11 +158,11 @@ reg  [TB:0] tag_wd;
 genvar gw;
 generate for (gw = 0; gw < 2; gw = gw + 1) begin : w
 	p8_bram #(.AW(SB), .DW(TB+1), .BYPASS(0)) tags (
-		.clk(clk), .re(r_en), .raddr(r_addr[SB+4:5]), .rdata(tag_q[gw]), .rdata_raw(),
+		.clk(clk), .re(r_en), .raddr(r_addr[SB+LB-1:LB]), .rdata(tag_q[gw]), .rdata_raw(),
 		.we(tag_we && (st == S_INIT || way == gw)), .waddr(tag_wa), .wdata(tag_wd)
 	);
-	p8_bram_mw #(.AW(SB+2), .DW(61)) lines (
-		.clk(clk), .re(r_en), .raddr(r_addr[SB+4:2]), .rdata(data_q[gw]),
+	p8_bram_mw #(.AW(SB+BB), .DW(61)) lines (
+		.clk(clk), .re(r_en), .raddr(r_addr[SB+LB-1:2]), .rdata(data_q[gw]),
 		.we(f_we && way == gw), .waddr({line[SB-1:0], f_beat}), .wdata(fill_w)
 	);
 end endgenerate
@@ -177,7 +179,7 @@ generate for (gm = 0; gm < WAYS + 2; gm = gm + 1) begin : m
 	localparam [0:0] INV = gm % 2 == 1;
 	wire q;
 	p8_bram #(.AW(SB), .DW(1), .BYPASS(0)) mru (
-		.clk(clk), .re(r_en), .raddr(r_addr[SB+4:5]), .rdata(q), .rdata_raw(),
+		.clk(clk), .re(r_en), .raddr(r_addr[SB+LB-1:LB]), .rdata(q), .rdata_raw(),
 		.we(mru_we), .waddr(mru_wa), .wdata(mru_wd ^ INV)
 	);
 	assign mru_c[gm] = q ^ INV;
@@ -186,17 +188,17 @@ assign way_q = mru_c[WAYS+1:2];
 
 wire [TB:0] ptag = mru_q ? tag_q[1] : tag_q[0];
 wire [TB:0] otag = mru_q ? tag_q[0] : tag_q[1];
-wire hit   = ptag[TB] && ptag[TB-1:0] == q_addr[24:SB+5];   // predicted way
-wire ohit  = otag[TB] && otag[TB-1:0] == q_addr[24:SB+5];   // the other way
+wire hit   = ptag[TB] && ptag[TB-1:0] == q_addr[24:SB+LB];   // predicted way
+wire ohit  = otag[TB] && otag[TB-1:0] == q_addr[24:SB+LB];   // the other way
 // fill an invalid way first, else the least recently used one
 wire victim = !tag_q[0][TB] ? 1'b0 : !tag_q[1][TB] ? 1'b1 : !mru_q;
 
 always @* begin
 	mru_we = 1'b0;
-	mru_wa = q_addr[SB+4:5];
+	mru_wa = q_addr[SB+LB-1:LB];
 	mru_wd = !mru_q;
 	if (st == S_IDLE && !hit && ohit) mru_we = 1'b1;       // switch prediction
-	if (st == S_FILL && mem_rvalid && beat == 2'd3) begin  // filled way is MRU
+	if (st == S_FILL && mem_rvalid && &beat) begin         // filled way is MRU
 		mru_we = 1'b1;
 		mru_wa = line[SB-1:0];
 		mru_wd = way;
@@ -209,17 +211,17 @@ assign data0 = data_q[0][31:0];
 assign data1 = data_q[1][31:0];
 assign pre0  = data_q[0][60:32];
 assign pre1  = data_q[1][60:32];
-assign mem_addr = {line, 2'b00};
+assign mem_addr = {line, {BB{1'b0}}};
 
 always @* begin
 	tag_we = 1'b0;
 	tag_wa = line[SB-1:0];
-	tag_wd = {1'b1, line[19:SB]};
+	tag_wd = {1'b1, line[24-LB:SB]};
 	if (st == S_INIT) begin
 		tag_we = 1'b1;
 		tag_wa = sweep;
 		tag_wd = '0;
-	end else if (st == S_FILL && mem_rvalid && beat == 2'd3) begin
+	end else if (st == S_FILL && mem_rvalid && &beat) begin
 		tag_we = 1'b1;
 	end
 end
@@ -252,7 +254,7 @@ always @(posedge clk) begin
 			end else if (ohit && !hit) begin
 				st <= S_DONE;
 			end else if (!hit) begin
-				line    <= q_addr[24:5];
+				line    <= q_addr[24:LB];
 				way     <= victim;
 				mem_req <= 1'b1;
 				mem_rd  <= 1'b1;   // the arbiter passes it on with the grant
@@ -262,14 +264,14 @@ always @(posedge clk) begin
 		S_REQ: begin
 			if (mem_gnt && !mem_busy) begin
 				mem_rd <= 1'b0;
-				beat   <= 2'd0;
+				beat   <= '0;
 				st     <= S_FILL;
 			end
 		end
 		S_FILL: begin
 			if (mem_rvalid) begin
-				beat <= beat + 2'd1;
-				if (beat == 2'd3) begin
+				beat <= beat + 1'b1;
+				if (&beat) begin
 					mem_req <= 1'b0;
 					st      <= S_LAST;
 				end

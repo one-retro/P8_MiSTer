@@ -15,18 +15,20 @@
 // D and registered (e_hz), the instruction waits a cycle in E.
 //
 // - Prediction in D: JAL taken; a conditional branch follows the static
-//   rule (backward taken) unless its counter in a 1K x 2-bit table, read
+//   rule (backward taken) unless its counter in a 4K x 2-bit table, read
 //   with the fetch address like the I$, says it disagrees ("agree"
 //   predictor; the counters start at 0 = strongly agree, the RAM's
 //   power-up value). The counter is updated a cycle after the branch
 //   leaves E. A JALR with offset 0 (predecoded) is predicted taken to its
 //   entry of a 256 x 23-bit target buffer (no tags; read with the fetch
-//   address, written a cycle after a JALR leaves M). With RAS = 1 a return
-//   (rd x0, rs1 ra or t0) predicts from an 8-entry return-address stack
-//   instead (JAL/JALR with rd ra or t0 push pc + 4 when they leave D); it
-//   is off: the extra select does not fit in the fetch loop at 100 MHz.
-//   M checks rs1 (registered in E, off the forwarding paths) against the
-//   predicted target and redirects on a mismatch (3 bubbles).
+//   address, written a cycle after a JALR leaves M). An 8-entry
+//   return-address stack (JAL/JALR with rd ra or t0 push pc + 4 when they
+//   leave D) corrects returns (rd x0, rs1 ra or t0) in D (RAS = 2): the
+//   fetch follows the target buffer, and when its entry is not the stack's
+//   top, D redirects to the top in the next cycle (1 bubble), off the
+//   fetch loop. (RAS = 1, the top selected in the fetch loop, does not fit
+//   at 100 MHz.) M checks rs1 (registered in E, off the forwarding paths)
+//   against the predicted target and redirects on a mismatch (3 bubbles).
 // - Branch / JALR resolution in E, D$ replays and FENCE.I in M: the
 //   redirect is registered and fetches the target in the next cycle
 //   (2 bubbles on a mispredict or a JALR with an offset; 3 for a
@@ -42,7 +44,9 @@
 //   result.
 // - DIV/REM: radix-4 restoring divider in E, 2 bits a cycle (operands
 //   registered first, then the absolute values, then 3 x the divisor; 19
-//   cycles in E).
+//   cycles in E at most). The quotient's leading digits that the operands'
+//   bit lengths say are 0 are skipped (the dividend shifted in their place
+//   in the prep cycle): 100 / 7 takes 3 digits instead of 16.
 // - FENCE.I waits in M for the memory system (D$ write-back + I$
 //   invalidate), then refetches the next instruction.
 // - CSRs: cycle/time/instret (and *h) read-only, mscratch read-write,
@@ -88,10 +92,12 @@
 // for its own operation) and their address stays in dm_addr.
 
 module rv32_cpu #(
-	// 1: returns predict from the return-address stack; 0: from the target
-	// buffer like other JALRs (the target select is then one LUT, as deep
-	// as the way select alone)
-	parameter RAS = 0
+	// 0: returns predict from the target buffer like other JALRs (the
+	// target select is then one LUT, as deep as the way select alone); 1:
+	// from the return-address stack in the fetch loop; 2: from the target
+	// buffer, corrected in D by the return-address stack (a registered
+	// redirect)
+	parameter RAS = 2
 ) (
 	input             clk,
 	input             reset,
@@ -405,11 +411,20 @@ wire        d_st     = if_way[0] ? if_pre1[25] : if_pre0[25];
 // predecoded target keeps a single way select in front of that mux.
 reg  [22:0] ras_top;
 wire [22:0] btb_q;
+// the stack's top with the update still pending (a call or return that left
+// D in the cycle before: registers only); a pending update M cancels (rd_m)
+// comes with rd_pend, which squashes what uses it
+reg  [22:0] ras [0:7];
+reg   [2:0] ras_sp;   // index of the top
+reg         ras_push, ras_pop;
+reg  [22:0] ras_pv;
+wire [22:0] ras_eff  = ras_push ? ras_pv : ras_pop ? ras[ras_sp - 3'd1] : ras_top;
 wire        d_jp     = if_way[0] ? if_pre1[28] : if_pre0[28];
-wire        d_ret    = RAS && (if_way[0] ? if_pre1[27] : if_pre0[27]);
-wire [22:0] d_jtgt   = d_ret ? ras_top : btb_q;
+wire        d_ret    = RAS != 0 && (if_way[0] ? if_pre1[27] : if_pre0[27]);
+wire [22:0] d_jtgt   = RAS == 1 && d_ret ? ras_eff : btb_q;   // fetched
+wire [22:0] d_rtgt   = d_ret ? ras_eff : btb_q;               // checked in M
 wire [31:0] d_target = {7'd0, if_way[0] ? if_pre1[22:0] : if_pre0[22:0], 2'b00};
-wire [22:0] d_tgt23  = d_jp ? d_jtgt : d_target[24:2];
+wire [22:0] d_tgt23  = d_jp ? d_rtgt : d_target[24:2];
 
 // ---------------------------------------------------------------- E
 
@@ -481,6 +496,8 @@ wire [31:0] e_btgt   = e_pc + e_imm;
 // divider
 reg        div_busy, div_done, div_init, div_prep, div_negq, div_negr;
 reg  [4:0] div_cnt;
+reg        div_sq, div_fq; // the divide is signed / p8.fdiv (loaded with div_a)
+reg  [6:0] div_laq, div_lbq;   // the operands' bit lengths (init)
 reg [31:0] div_q, div_r, div_d, div_res;
 reg [33:0] div_d3;
 wire       e_div_stall = e_valid && e_div && !div_done;
@@ -528,8 +545,19 @@ always @(posedge clk) begin
 end
 wire [31:0] rd_tgt = rd_m ? rd_tgt_m : rd_tgt_e;
 
+// RAS = 2: a return leaving D whose target buffer entry (fetched now) is
+// not the return stack's top redirects to the top next cycle, squashing
+// what was fetched (rd_pend, from E or M, is older and wins). A replay of
+// M (kill_e, late) needs no term here: it sets rd_pend in the same cycle.
+reg        rd_d;
+reg [22:0] rd_tgt_d;
+always @(posedge clk) begin
+	rd_d     <= RAS == 2 && !reset && if_valid && !rd_pend && !rd_d && !stall_e && d_jp && d_ret && ras_eff != btb_q;
+	rd_tgt_d <= ras_eff;
+end
+
 wire kill_e   = replay || redirect_m;   // E's instruction does not go on
-wire d_ok     = if_valid && !rd_pend && !kill_e;
+wire d_ok     = if_valid && !rd_pend && !rd_d && !kill_e;
 // a load-use hazard of the D instruction: it goes on to E and waits there
 // (e_hz), so the I$ read enables do not wait for this compare
 wire hazard_d = late_rd != 5'd0 && (if_way[0] ? haz1 : haz0);
@@ -539,8 +567,8 @@ wire hazard_d = late_rd != 5'd0 && (if_way[0] ? haz1 : haz0);
 // first; the predictions from the I$ outputs select last. d_pc + 4 is kept
 // with d_pc (off the fetch-address path).
 reg  [31:0] d_pc4;
-wire        f_early = reset || rd_pend || if_reread;
-wire [31:0] f_seq   = reset ? 32'd0 : rd_pend ? rd_tgt : if_reread ? d_pc : d_pc4;
+wire        f_early = reset || rd_pend || rd_d || if_reread;
+wire [31:0] f_seq   = reset ? 32'd0 : rd_pend ? rd_tgt : rd_d ? {7'd0, rd_tgt_d, 2'b00} : if_reread ? d_pc : d_pc4;
 always @* begin
 	if (!f_early && d_jp)        if_addr = {7'd0, d_jtgt, 2'b00};
 	else if (!f_early && d_pred) if_addr = d_target;
@@ -548,8 +576,8 @@ always @* begin
 end
 // if_adv waits for the I$ hit; the I$ read enables do not: a read on a
 // miss is harmless (the I$ re-reads d_pc afterwards)
-assign if_adv = reset || rd_pend || (if_valid && !stall_e);
-assign if_ren = reset || rd_pend || !stall_e;
+assign if_adv = reset || rd_pend || rd_d || (if_valid && !stall_e);
+assign if_ren = reset || rd_pend || rd_d || !stall_e;
 
 always @(posedge clk) if (if_adv) begin
 	d_pc  <= if_addr;
@@ -560,10 +588,11 @@ end
 // (its output holds for d_pc otherwise); written a cycle after a branch
 // leaves E (registered: `taken` is late)
 reg       bht_we;
-reg [9:0] bht_wa;
+reg [11:0] bht_wa;
 wire [1:0] bht_wd;
-p8_bram #(.AW(10), .DW(2), .BYPASS(0)) bht (
-	.clk(clk), .re(if_adv), .raddr(if_addr[11:2]), .rdata(), .rdata_raw(bht_q),
+// (4K x 2 is one M10K, as 1K x 2 was)
+p8_bram #(.AW(12), .DW(2), .BYPASS(0)) bht (
+	.clk(clk), .re(if_adv), .raddr(if_addr[13:2]), .rdata(), .rdata_raw(bht_q),
 	.we(bht_we), .waddr(bht_wa), .wdata(bht_wd)
 );
 // JALR target buffer: read like the counters, written a cycle after a
@@ -581,21 +610,25 @@ always @(posedge clk) begin
 	btb_wd <= m_mul_a[24:2];
 end
 
-// return-address stack: 8 entries, updated as an instruction leaves D (not
-// on the fetch path: the top is a register of its own). Wrong-path
-// instructions that leave D before a redirect squashes them can change it:
-// that costs mispredicts only (M checks every prediction).
-reg [22:0] ras [0:7];
-reg  [2:0] ras_sp;   // index of the top
-wire       d_leave  = d_ok && !stall_e;
-wire       d_link   = (d_jal || d_jalr) && (d_rd == 5'd1 || d_rd == 5'd5);
+// return-address stack: 8 entries, updated a cycle after an instruction
+// leaves D (not on the fetch path: the top is a register of its own). The
+// update is registered without kill_e (a replay: the late D$ hit) and
+// dropped when M replayed or redirected in that cycle (rd_m), so the
+// stack's enables come from registers. Wrong-path instructions that leave
+// D before a redirect squashes them can change it: that costs mispredicts
+// only (M checks every prediction).
+wire       d_link    = (d_jal || d_jalr) && (d_rd == 5'd1 || d_rd == 5'd5);
+wire       d_leave_k = if_valid && !rd_pend && !rd_d && !stall_e;   // leaves D unless kill_e
 always @(posedge clk) begin
-	if (d_leave && d_link) begin
-		// (a JALR that links: push; a return that also links is rare)
-		ras[ras_sp + 3'd1] <= d_pc4[24:2];
+	// (a JALR that links: push; a return that also links is rare)
+	ras_push <= d_leave_k && d_link;
+	ras_pop  <= d_leave_k && d_jp && d_ret && !d_link;
+	ras_pv   <= d_pc4[24:2];
+	if (ras_push && !rd_m) begin
+		ras[ras_sp + 3'd1] <= ras_pv;
 		ras_sp  <= ras_sp + 3'd1;
-		ras_top <= d_pc4[24:2];
-	end else if (d_leave && d_jp && d_ret) begin
+		ras_top <= ras_pv;
+	end else if (ras_pop && !rd_m) begin
 		ras_sp  <= ras_sp - 3'd1;
 		ras_top <= ras[ras_sp - 3'd1];
 	end
@@ -609,7 +642,7 @@ reg        bht_agree;
 reg  [1:0] bht_old;
 always @(posedge clk) begin
 	bht_we    <= !reset && e_valid && e_branch && !stall_e;
-	bht_wa    <= e_pc[11:2];
+	bht_wa    <= e_pc[13:2];
 	bht_agree <= !(br_c ^ e_bs);   // taken == the static rule
 	bht_old   <= e_bdis;
 end
@@ -745,6 +778,31 @@ wire [31:0] div_sat = (div_a[31] ^ div_b[31]) ? 32'h80000001 : 32'h7fffffff;
 wire        div_ovf = div_d[31:17] == 15'd0 && {div_r[15:0], div_q[31]} >= div_d[16:0];
 // p8.fmul: the product of the registered operands, done the cycle they load
 wire signed [63:0] fml_p = $signed(div_a) * $signed(div_b);
+// Leading quotient digits to skip, from the operands' bit lengths (found in
+// the init cycle from the registered operands, in parallel with their
+// absolute values; the skip and the shift in the prep cycle): the quotient
+// has at most lv - lb + 1 bits, lv the dividend's (|x| << 16 for p8.fdiv)
+// and lb the divisor's. A negative operand's length is taken from its
+// complement: + 1 for the dividend, as is for the divisor (either errs only
+// towards more digits). The kind of divide comes from registers loaded
+// with the operands (div_sq, div_fq), not from E's (e_f3, e_fdv): retiming
+// moved those into this logic, behind the D stage's decode.
+function automatic [5:0] bitlen(input [31:0] x);
+	integer i;
+	begin
+		bitlen = 6'd0;
+		for (i = 0; i < 32; i = i + 1) if (x[i]) bitlen = i[5:0] + 6'd1;
+	end
+endfunction
+wire        div_an  = div_sq && div_a[31];
+wire        div_bn  = div_sq && div_b[31];
+wire  [6:0] div_la  = {1'b0, bitlen(div_an ? ~div_a : div_a)} + {6'd0, div_an} + (div_fq ? 7'd16 : 7'd0);
+wire  [6:0] div_lb  = {1'b0, bitlen(div_bn ? ~div_b : div_b)};
+// digits = clamp(ceil((la - lb + 1) / 2), 1, 16); skip 16 - digits
+wire  [6:0] div_qb  = div_laq + 7'd1 - div_lbq;   // quotient bits (when la >= lb)
+wire  [4:0] div_dg  = div_qb >= 7'd32 ? 5'd16 : ({1'b0, div_qb[4:0]} + 5'd1) >> 1;
+wire  [4:0] div_sk5 = 5'd16 - div_dg;
+wire  [3:0] div_s   = div_laq < div_lbq ? 4'd15 : div_sk5[3:0];
 
 always @(posedge clk) begin
 	if (div_busy) begin
@@ -769,7 +827,9 @@ always @(posedge clk) begin
 	end else if (div_prep) begin
 		div_prep <= 1'b0;
 		div_d3   <= {2'd0, div_d} + {1'b0, div_d, 1'b0};
-		div_cnt  <= 5'd16;
+		div_cnt  <= 5'd16 - {1'b0, div_s};
+		// the skipped digits are 0: the dividend shifts in their place
+		{div_r, div_q} <= {div_r, div_q} << {div_s, 1'b0};
 		if (e_fdv && div_ovf) begin
 			div_q    <= div_sat;
 			div_negq <= 1'b0;
@@ -796,11 +856,15 @@ always @(posedge clk) begin
 			div_d    <= div_ba;
 			div_negq <= div_sgn && (div_a[31] ^ div_b[31]);
 			div_negr <= div_sgn && div_a[31];
+			div_laq  <= div_la;
+			div_lbq  <= div_lb;
 			div_prep <= 1'b1;
 		end
 	end else if (e_valid && e_div && !e_hz) begin
 		div_a    <= fa;
 		div_b    <= fb;
+		div_sq   <= !e_f3[0];
+		div_fq   <= e_fdv;
 		div_init <= !e_fml;
 		div_done <= e_fml;
 	end

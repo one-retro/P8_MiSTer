@@ -13,10 +13,12 @@
 // victim (an invalid way, else the least recently used one) from the tags
 // read for the request (registered), and fills the line: the DDR request
 // goes out with the miss, the read command as soon as the bus is granted.
-// A dirty victim is first copied into the write-back buffer (wbuf); the
-// fill goes first, and the buffer is written to DDR after it while the
-// cache answers hits again (wb_pend). The next miss, a p8.zline or a
-// flush waits for that write.
+// A dirty victim is copied into the write-back buffer (wbuf) while that
+// read is under way (wcopy: a beat a cycle from the command's first cycle,
+// so the copy reads beat k before the fill can write it, which is a cycle
+// after the command at the earliest); the buffer is written to DDR after
+// the fill while the cache answers hits again (wb_pend). The next miss, a
+// p8.zline or a flush waits for that write.
 //
 // The table unit (t_*, while t_act; the CPU then waits in M with no load
 // or store) has its own tag compare, hit way and `t_ready`: the CPU's
@@ -104,6 +106,7 @@ reg        flushing;
 // read and out as the beats are taken, so the DDR write data is a register
 reg [255:0] wbuf;
 reg        wb_pend;   // wbuf holds a line to write back (to {vtag, line})
+reg        wcopy;     // the miss's dirty victim is being copied into wbuf
 reg  [1:0] wbeat;     // its next beat
 reg        zl;        // the miss being handled is a p8.zline
 
@@ -308,6 +311,7 @@ always @(posedge clk) begin
 		flushing <= 1'b0;
 		zl       <= 1'b0;
 		wb_pend  <= 1'b0;
+		wcopy    <= 1'b0;
 	end else begin
 		case (st)
 		S_INIT: begin
@@ -340,19 +344,20 @@ always @(posedge clk) begin
 			end
 		end
 		S_TAG_CHK: begin
-			way <= victim;
-			cnt <= 3'd0;
-			if (v_tag[11] && v_tag[10]) begin
-				vtag <= v_tag[9:0];
-				st   <= S_WB_RD;
-			end else if (zl) begin
-				st   <= S_ZERO;
+			way  <= victim;
+			cnt  <= 3'd0;
+			vtag <= v_tag[9:0];
+			if (zl) begin
+				st <= v_tag[11] && v_tag[10] ? S_WB_RD : S_ZERO;
 			end else begin
+				// the read goes out now; a dirty victim is copied meanwhile
+				wcopy  <= v_tag[11] && v_tag[10];
 				mem_rd <= 1'b1;
 				st     <= S_FILL_RQ;
 			end
 		end
 		S_WB_RD: begin
+			// (a flushed line, or a p8.zline's victim)
 			// RAM address {line, cnt}; data for cnt-1 arrives now
 			cnt <= cnt + 3'd1;
 			if (cnt != 3'd0) wbuf <= {f_data, wbuf[255:64]};
@@ -360,14 +365,7 @@ always @(posedge clk) begin
 				wb_pend <= 1'b1;
 				wbeat   <= 2'd0;
 				cnt     <= 3'd0;
-				if (flushing) begin
-					st <= S_WB_WAIT;
-				end else if (zl) begin
-					st <= S_ZERO;
-				end else begin
-					mem_rd <= 1'b1;
-					st     <= S_FILL_RQ;
-				end
+				st      <= flushing ? S_WB_WAIT : S_ZERO;
 			end
 		end
 		S_WB_WAIT: if (!wb_pend) st <= S_FL_NEXT;
@@ -391,8 +389,9 @@ always @(posedge clk) begin
 			if (mem_rvalid) begin
 				beat <= beat + 2'd1;
 				if (beat == 2'd3) begin
-					// a write-back follows on the same grant
-					if (!wb_pend) mem_req <= 1'b0;
+					// a write-back follows on the same grant (the copy ends
+					// by this beat at the latest)
+					if (!wb_pend && !wcopy) mem_req <= 1'b0;
 					st <= S_IDLE;
 				end
 			end
@@ -425,6 +424,18 @@ always @(posedge clk) begin
 		end
 		default: st <= S_IDLE;
 		endcase
+
+		// the victim's copy during a fill (S_FILL_RQ, S_FILL: the RAMs
+		// read {line, cnt}), as S_WB_RD
+		if (wcopy) begin
+			cnt <= cnt + 3'd1;
+			if (cnt != 3'd0) wbuf <= {f_data, wbuf[255:64]};
+			if (cnt == 3'd4) begin
+				wcopy   <= 1'b0;
+				wb_pend <= 1'b1;
+				wbeat   <= 2'd0;
+			end
+		end
 
 		// the write-back of wbuf, when no fill uses the bus (to {vtag,
 		// line}: the next miss waits for it, so they stay). Only this

@@ -6,8 +6,11 @@
 // it has `gnt` (so a cache raises rd with req, and the read goes out with
 // the grant). Dropping `req` releases the bus; the grant is registered, so
 // it changes one cycle after `req`. Priority: D$, I$, loader, save states.
-// `hold` stops new grants to the caches (used to quiesce the CPU before a
-// reset; the loader is not affected). There is no reset: the DDR
+// With nothing to do the bus is parked on the I$ (O_IC without c1_req): an
+// I$ miss reads in the cycle after it instead of waiting for a grant (the
+// D$ checks its victim in that cycle, so its grant costs it nothing).
+// `hold` stops new grants to the caches and parking (used to quiesce the
+// CPU before a reset; the loader is not affected). There is no reset: the DDR
 // controller does not see one, so a transaction must always complete.
 //
 // Client addresses are 64-bit word addresses in the core's 32 MiB window,
@@ -24,7 +27,7 @@ module p8_ddr_arb (
 	input      [21:0] c0_addr,
 	input      [63:0] c0_wdata,
 	output            c0_gnt,
-	// client 1: I$ (read only)
+	// client 1: I$ (read only, 8-beat bursts)
 	input             c1_req, c1_rd,
 	input      [21:0] c1_addr,
 	output            c1_gnt,
@@ -62,8 +65,12 @@ reg [2:0] owner = O_NONE;
 
 always @(posedge clk) begin
 	case (owner)
-		O_DC: if (!c0_req) owner <= O_NONE;
-		O_IC: if (!c1_req) owner <= O_NONE;
+		O_DC: if (!c0_req) owner <= hold ? O_NONE : O_IC;
+		// (parked: the I$ has no request)
+		O_IC: if (!c1_req) begin
+			if (c0_req && !hold)               owner <= O_DC;
+			else if (hold || c2_req || c3_req) owner <= O_NONE;
+		end
 		O_LD: if (!c2_req) owner <= O_NONE;
 		O_SS: if (!c3_req) owner <= O_NONE;
 		default:
@@ -71,6 +78,7 @@ always @(posedge clk) begin
 			else if (c1_req && !hold) owner <= O_IC;
 			else if (c2_req)          owner <= O_LD;
 			else if (c3_req)          owner <= O_SS;
+			else if (!hold)           owner <= O_IC;
 	endcase
 end
 
@@ -90,7 +98,7 @@ always @* begin
 end
 
 assign DDRAM_ADDR     = c3_gnt ? {4'b0011, 2'b01, c3_addr} : {4'b0011, 3'b000, a};
-assign DDRAM_BURSTCNT = (c2_gnt || c3_gnt) ? 8'd1 : 8'd4;
+assign DDRAM_BURSTCNT = (c2_gnt || c3_gnt) ? 8'd1 : c1_gnt ? 8'd8 : 8'd4;
 assign DDRAM_RD       = (c0_gnt && c0_rd) || (c1_gnt && c1_rd) || (c3_gnt && c3_rd);
 assign DDRAM_WE       = (c0_gnt && c0_we) || (c2_gnt && c2_we) || (c3_gnt && c3_we);
 assign DDRAM_DIN      = c2_gnt ? c2_wdata : c3_gnt ? c3_wdata : c0_wdata;

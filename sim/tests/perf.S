@@ -86,14 +86,22 @@ _start:
   DELTA C_LDUSE
   CHK s3, 4
 
-  // ---- divider: one DIV
-  li t1, 1000
+  // ---- divider: one DIV of all 16 digits, then one of 4 (1000 / 7: the
+  // leading zero digits are skipped)
+  li t1, 0x7fffffff
   li t2, 7
   WAIT
   csrr s2, C_DIV
   div t0, t1, t2
   DELTA C_DIV
-  CHKR s3, 8, 40
+  CHKR s3, 16, 40
+  CHK t0, 0x12492492
+  li t1, 1000
+  WAIT
+  csrr s2, C_DIV
+  div t0, t1, t2
+  DELTA C_DIV
+  CHKR s3, 4, 9
   CHK t0, 142
 
   // ---- a forward branch taken (predicted not taken), a backward one not
@@ -175,7 +183,7 @@ jt2:
 
   // ---- I$: a jump to a line not yet fetched: 1 fill
   j 5f
-.p2align 5
+.p2align 6
 5:
   WAIT
   csrr s2, C_IFILL
@@ -231,18 +239,19 @@ fail:
   MMIO_W R_EXIT, gp
   ebreak
 
-.p2align 5
+// (lines of their own: I$ lines are 64 bytes)
+.p2align 6
 far:
   WAIT
   csrr s3, C_IFILL
   sub s3, s3, s2
   j far_back
 
-.p2align 5
+.p2align 6
 blk_c:
   ret
 
-// set 2 of the I$ (byte address 0x40 mod 32 KiB: only _start's second
+// set 1 of the I$ (byte address 0x40 mod 32 KiB: only _start's second
 // line shares it, and it runs once before)
 .org 0x8040
 blk_a:

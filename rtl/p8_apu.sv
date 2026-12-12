@@ -166,11 +166,12 @@ reg  [83:0] os_wd;
 reg  [89:0] fs_wd;
 wire [83:0] os_q;
 wire [89:0] fs_q;
-p8_bram #(.AW(3), .DW(84), .BYPASS(0)) osc_ram (
+// (the small state RAMs in LUT RAM: an M10K each would hold 30 times as much)
+p8_bram #(.AW(3), .DW(84), .BYPASS(0), .MLAB(1)) osc_ram (
 	.clk(clk), .re(1'b1), .raddr(slot), .rdata(), .rdata_raw(os_q),
 	.we(os_we), .waddr(os_wa), .wdata(os_wd)
 );
-p8_bram #(.AW(2), .DW(90), .BYPASS(0)) fx_ram (
+p8_bram #(.AW(2), .DW(90), .BYPASS(0), .MLAB(1)) fx_ram (
 	.clk(clk), .re(1'b1), .raddr(ch), .rdata(), .rdata_raw(fs_q),
 	.we(fs_we), .waddr(fs_wa), .wdata(fs_wd)
 );
@@ -207,7 +208,7 @@ wire [31:0] a_q;
 reg         a_we;
 reg   [4:0] a_wa;
 reg  [31:0] a_wd;
-p8_bram #(.AW(5), .DW(32), .BYPASS(1)) acc (
+p8_bram #(.AW(5), .DW(32), .BYPASS(1), .MLAB(1)) acc (
 	.clk(clk), .re(1'b1), .raddr(cnt[4:0]), .rdata(a_q), .rdata_raw(),
 	.we(a_we), .waddr(a_wa), .wdata(a_wd)
 );
@@ -219,7 +220,7 @@ reg  [15:0] ob_wd;
 wire [15:0] ob_q;
 reg   [5:0] orp;
 wire  [5:0] orp_n = acc_wr && !orp[5] ? orp + 6'd1 : orp;
-p8_bram #(.AW(5), .DW(16), .BYPASS(0)) out_ram (
+p8_bram #(.AW(5), .DW(16), .BYPASS(0), .MLAB(1)) out_ram (
 	.clk(clk), .re(1'b1), .raddr(orp_n[4:0]), .rdata(), .rdata_raw(ob_q),
 	.we(ob_we), .waddr(ob_wa), .wdata(ob_wd)
 );
