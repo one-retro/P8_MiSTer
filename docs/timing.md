@@ -192,7 +192,13 @@ going back to the radix-2 divider (every seed of 1-6 worse, by 0.5 ns on
 average: the change moved the whole placement) and one PICO-8 RAM address
 add per byte lane. A 128 KiB I$ (32-byte lines, `SB = 11`: twice the RAM
 blocks on the fetch address, 525 of 553 in all) failed the fetch loop on every seed of
-1-6, by 0.17-0.63 ns.
+1-6, by 0.17-0.63 ns. With 64-byte lines (2026-12-12, `SB = 10`, 546 of
+553 RAM blocks) it costs nothing measurable over seeds 1-6 at BUILD_DATE
+261205: mean -0.16 ns, median -0.12 ns, 2 passing, against -0.22, -0.16
+ns and 2 for the RTL review's changes (worst: the I$ RAM into E's
+operand b, -0.485 ns; the branch counters' RAM into the I$ address),
+for 3.7% fewer cycles over 748 carts (rv32sim with the way switches
+charged).
 
 Tried and dropped on 2026-11-24 (evening), to win back margin on the
 forwarding loops: W's early results (ALU, jumps) in a register of their
