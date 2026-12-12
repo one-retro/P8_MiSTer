@@ -424,12 +424,14 @@ always @(posedge clk) begin
 end
 assign sd_buff_din = sv_tx[sv_lane];
 
+// the sector buffers (512 bytes each way, a byte lane per RAM) in MLABs:
+// as M10Ks they took 8 blocks for 1 KiB
 genvar sv_i;
 generate for (sv_i = 0; sv_i < 4; sv_i = sv_i + 1) begin : sv_lanes
-	p8_bram #(.AW(7), .DW(8), .BYPASS(0)) rx (
+	p8_bram #(.AW(7), .DW(8), .BYPASS(0), .MLAB(1)) rx (
 		.clk(clk), .re(1'b1), .raddr(sv_ptr), .rdata(sv_rx[8*sv_i +: 8]), .rdata_raw(),
 		.we(sd_buff_wr && sd_ack && sd_buff_addr[1:0] == sv_i), .waddr(sd_buff_addr[8:2]), .wdata(sd_buff_dout));
-	p8_bram #(.AW(7), .DW(8), .BYPASS(0)) tx (
+	p8_bram #(.AW(7), .DW(8), .BYPASS(0), .MLAB(1)) tx (
 		.clk(clk), .re(1'b1), .raddr(sd_buff_addr[8:2]), .rdata(sv_tx[sv_i]), .rdata_raw(),
 		.we(mmio_wr && mreg == 10'h014), .waddr(sv_ptr), .wdata(dm_wdata[8*sv_i +: 8]));
 end endgenerate
