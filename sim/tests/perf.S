@@ -195,8 +195,9 @@ far_back:
   DELTA C_ICYC
   CHKR s3, 4, 100000
 
-  // ---- I$ way switch: blocks A and B 32 KiB apart share a set (64 KiB,
-  // 2-way); A, B, then A again hits in the way not predicted: 1 switch
+  // ---- I$ way switch: blocks A and B 64 KiB apart share a set (2-way,
+  // 64 or 128 KiB); A, B, then A again hits in the way not predicted: 1
+  // switch
   // (and a line fill, of blk_c, is none)
   la t0, blk_a
   la t1, blk_b
@@ -251,12 +252,12 @@ far:
 blk_c:
   ret
 
-// set 1 of the I$ (byte address 0x40 mod 32 KiB: only _start's second
-// line shares it, and it runs once before)
-.org 0x8040
+// set 1 of the I$ (byte address 0x40 mod 32 or 64 KiB: only _start's
+// second line shares it, and it runs once before)
+.org 0x10040
 blk_a:
   ret
-.org 0x10040
+.org 0x20040
 blk_b:
   ret
 

@@ -1,4 +1,4 @@
-// Instruction cache: 64 KiB, 2-way set associative (LRU), 64-byte lines,
+// Instruction cache: 128 KiB, 2-way set associative (LRU), 64-byte lines,
 // RAMs written 64 bits at a time and read 32 (each with its predecode).
 //
 // Predecode: a line fill also stores, per instruction, what the CPU's
@@ -72,9 +72,9 @@ module p8_icache #(
 	input             mem_rvalid
 );
 
-// line bits (64 bytes), set index bits (512 sets x 2 ways x 64 bytes) and
+// line bits (64 bytes), set index bits (1024 sets x 2 ways x 64 bytes) and
 // tag bits (byte address [24:LB+SB]); BB: bits of the beat in a line
-localparam LB = 6, SB = 9, TB = 25 - LB - SB, BB = LB - 3;
+localparam LB = 6, SB = 10, TB = 25 - LB - SB, BB = LB - 3;
 
 localparam S_INIT = 3'd0, S_IDLE = 3'd1, S_REQ = 3'd2, S_FILL = 3'd3, S_LAST = 3'd4, S_DONE = 3'd5;
 
