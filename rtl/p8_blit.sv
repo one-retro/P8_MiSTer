@@ -1230,16 +1230,26 @@ always @(posedge clk) begin
 end
 
 // map row: tile numbers and drawn flags (the slot's enable decoded a stage
-// earlier: d1_wt / d1_wf)
+// earlier: d1_wt / d1_wf). The byte's two compares are kept in a copy per 8
+// slots: one copy, after the RAM's byte select, drove all 32 flags
+// (p8lane RAM -> tv, -0.28 ns at 5 of 6 seeds of rtl-next).
+wire [3:0] d1_nz, d1_lz;
+genvar tq;
+generate for (tq = 0; tq < 4; tq = tq + 1) begin : tvq
+	(* keep = 1 *) wire nz = d1_byte != 8'd0 || r_map1[8];
+	(* keep = 1 *) wire lz = (d1_byte & layers) == 8'd0;
+	assign d1_nz[tq] = nz;
+	assign d1_lz[tq] = lz;
+end endgenerate
 integer mk;
 always @(posedge clk) begin
 	if (start) tv <= 32'd0;
 	for (mk = 0; mk < 32; mk = mk + 1) begin
 		if (d1_wt[mk]) begin
 			tb[mk] <= d1_byte;
-			tv[mk] <= d1_byte != 8'd0 || r_map1[8];
+			tv[mk] <= d1_nz[mk / 8];
 		end
-		if (d1_wf[mk] && (d1_byte & layers) == 8'd0) tv[mk] <= 1'b0;
+		if (d1_wf[mk] && d1_lz[mk / 8]) tv[mk] <= 1'b0;
 	end
 end
 
