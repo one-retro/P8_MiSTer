@@ -107,7 +107,10 @@ seed 3 (+0.361 ns setup, +0.150 ns hold, HDMI +0.541 ns setup) at
 (+0.013 ns setup, +0.245 ns hold, HDMI +0.554 ns setup) at 261212, the
 only one of seeds 1-12 that passes (mean -0.33 ns, median -0.35 ns: the
 fetch loop into the I$ RAMs' addresses, 244 blocks, fails at 8 of 12;
-it was -0.16 ns at 261205). The date is in the netlist (the
+it was -0.16 ns at 261205); with the audio unit's 128-sample
+blocks (version 3) seed 1 (+0.008 ns setup, +0.244 ns hold, HDMI +0.794
+ns setup) at 261212, again the only one of seeds 1-12 that passes (mean
+-0.39 ns, median -0.33 ns). The date is in the netlist (the
 framework's "V,v" config string): at 261204 seed 6 fails by 0.625 ns.
 `make core` dates the core by its sources' last commit, so search seeds
 with that date (the day the seed is committed) and the Makefile's flow.
