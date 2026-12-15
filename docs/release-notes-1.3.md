@@ -9,7 +9,7 @@ PICO-8 is a fantasy console by [Lexaloffle Games](https://www.lexaloffle.com/pic
 - **Garbage collection in small steps**: the collector now also marks in the time each frame has left over, a little at a time, and collects new objects apart from old ones. Carts that build many tables no longer stall for a whole collection every few seconds.
 - **Saves made by copying text**: some carts, like *Terra* by cubee, save by copying text to the clipboard and load it back from a file dropped onto PICO-8. The BIOS now keeps the last 4 texts a cart copied in its save file, and **drop saved text** in the pause menu gives one back to the cart.
 - **Pause held** for 300 ms opens the pause menu even in carts that use the Pause button themselves, as in PICO-8.
-- **Fixes**: pause-menu entries that change their own label keep working (the sound toggles of *Praxis Fighter X*); `sub()` with an end that isn't a number and shapes drawn with a `nil` colour behave as in PICO-8; the OSD's **Reset** while a cart waits for another cart asks for that cart again; the debug info shows the cart's name.
+- **Fixes**: pause-menu entries that change their own label keep working (the shadows toggle of *Praxis Fighter X*); entries that show screens of their own show them (*Terra*'s save); `sub()` with an end that isn't a number and shapes drawn with a `nil` colour behave as in PICO-8; the OSD's **Reset** while a cart waits for another cart asks for that cart again; the debug info shows the cart's name.
 
 ## Install
 
