@@ -13,7 +13,9 @@
 //                [--mouse FRAME:DX,DY,BUTTONS,WHEEL]... (a PS/2 mouse packet once FRAME frames are done)
 //                [--key FRAME:EVENT]... (an hps_io key event {pressed, extended, code}, hex)
 //                [--sav FILE] (save file: mounted as main does after the download,
-//                              created on the first write, written back at exit)
+//                              created on the first write, a block written
+//                              only up to its end as main writes it, written
+//                              back at exit)
 //                [--download FRAME:INDEX:FILE]... (an OSD download once FRAME frames
 //                              are done: index 1 Load Cart, 2 Load Compiled Cart)
 //                [--carts DIR] (answer the BIOS's requests for carts, its console
@@ -461,9 +463,14 @@ int main(int argc, char** argv) {
 					// address now, data (sd_buff_din, RAM latency) a few cycles later
 					t->sd_buff_addr = sd_pos; sd_half = true; sd_delay = 3;
 				} else {
-					if (sav_data.size() < base + 512) sav_data.resize(base + 512, 0);
-					sav_data[base + sd_pos] = t->sd_buff_din;
-					sav_dirty = true;
+					// as MiSTer Main: a block is written only up to the
+					// file's end (lba <= its blocks), so the file grows a
+					// block at a time; others are dropped
+					if (t->sd_lba <= sav_data.size() / 512) {
+						if (sav_data.size() < base + 512) sav_data.resize(base + 512, 0);
+						sav_data[base + sd_pos] = t->sd_buff_din;
+						sav_dirty = true;
+					}
 					sd_pos++; sd_half = false; sd_delay = 1;
 				}
 			}
