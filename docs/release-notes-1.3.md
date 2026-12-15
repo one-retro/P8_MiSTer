@@ -47,13 +47,14 @@ p8c mycart.p8.png -o mycart.p8c        # what the BIOS does on the core
 p8c mycart.p8.png -o mycart.p8c -O2    # more optimization: a slower compile, a slightly faster cart
 ```
 
-Copy the `.p8c` to `/media/fat/games/P8/` and choose **Load compiled cart** in the OSD: it starts at once. A `.p8c` carries the BIOS it was compiled with: those from 1.2's `p8c` still play, but compile them again with this release's `p8c` to get 1.3's speed and fixes. On Linux and macOS, make the file executable first (`chmod +x`); macOS may also ask you to allow it in **System Settings > Privacy & Security** (it isn't signed).
+Copy the `.p8c` to `/media/fat/games/P8/` and choose **Load compiled cart** in the OSD: it starts at once. A `.p8c` goes with the BIOS it was compiled for: compile those from 1.2's `p8c` again with this release's `p8c` (the 1.3 BIOS refuses them and says so). On Linux and macOS, make the file executable first (`chmod +x`); macOS may also ask you to allow it in **System Settings > Privacy & Security** (it isn't signed).
 
 For cart authors, `--listing mycart.html` also writes the compiled code side by side with the Lua it came from.
 
 ## Known limitations
 
 - **Save states** from 1.2 can't be loaded in 1.3: states load only into the same cart with the same core and BIOS version (cart saves are not affected).
+- **Compiled carts** (`.p8c`) from 1.2's `p8c` need compiling again with 1.3's.
 - Carts take a little longer to compile when they load than on 1.2 (about half a second for a typical cart): the cost of the new optimizations.
 - A cart can have a few hundred coroutines alive at once (PICO-8 holds thousands); past that it stops with "out of memory".
 - A numeric `for` loop over nearly the whole number range (`for i=-32768,32767`) doesn't run at all.
