@@ -98,6 +98,7 @@ wire  [7:0] ioctl_dout;
 wire        ioctl_wait;
 wire        img_mounted, img_readonly, sd_rd, sd_wr, sd_ack, sd_buff_wr;
 wire [63:0] img_size;
+wire [32:0] timestamp;
 wire [31:0] sd_lba;
 wire [13:0] sd_buff_addr;
 wire  [7:0] sd_buff_dout, sd_buff_din;
@@ -120,6 +121,7 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 	.ps2_key(ps2_key),
 	.ps2_mouse(ps2_mouse),
 	.ps2_mouse_ext(ps2_mouse_ext),
+	.TIMESTAMP(timestamp),
 
 	.ioctl_download(ioctl_download),
 	.ioctl_index(ioctl_index),
@@ -244,6 +246,7 @@ p8_soc #(.CLK_HZ(100000000)) soc
 	.mouse_wheel(ps2_mouse_ext[7:0]),
 	.ps2_key(ps2_key),
 	.frames(32'd0),
+	.timestamp(timestamp),
 	.show_fps(status[5]),
 	.scale(crt_scale),
 	.img_mounted(img_mounted),

@@ -51,6 +51,8 @@ to address 0. Every download holds the CPU in reset and restarts it at 0.
 | 0x070 | SS_HI     | R/W | write: writes the beat {SS_HI, SS_LO} at SS_ADDR, then SS_ADDR + 1 (ignored while the port is busy: read SS_LO first); read: the high word of the beat read last (waits likewise) |
 | 0x074 | SS_READ   | W   | reads the beat at SS_ADDR (into SS_LO / SS_HI), then SS_ADDR + 1 (ignored while busy) |
 | 0x078 | PIX_OFF   | W   | bit 0: `p8.pset` answers 1 (the runtime draws the pixel): set while the main chunk or `_init` runs, whose bound `pset` ends frames when their time is up |
+| 0x080 | CLOCK     | R   | seconds since 1970-01-01 00:00 in MiSTer's local time: hps_io's TIMESTAMP, which MiSTer Main sends once when it loads the core, counted on by the core (CPU resets keep it); 0 until it comes |
+| 0x084 | CLOCK_SUB | R   | clock cycles into CLOCK's second (0-99999999) |
 | 0x100 | BLT_ID    | R   | blitter: `0xb17e` in bits 31-16, feature bits in 15-0 (1 blit, 2 fill, 4 glyph, 8 sspr, 16 map, 32 tline, 64 circle, 128 oval, 256 line; 512: stores to the blitter's registers wait while it runs, see below; 1024: CTRL bit 4 loads PAL from the draw palette); 0 = no blitter. The BIOS and its runtime come with the core: no older layouts |
 | 0x104 | BLT_CTRL  | R/W | blitter: write an operation (bits 3-0: 1 blit, 2 fill, 3 glyph, 4 sspr, 5 map row, 6 tline, 7 circle, 8 oval, 9 line) to start it; bit 4: first load PAL from the draw palette (0x5f00-0x5f0f: 0xf0 for a colour whose byte has a high-nibble bit, else its low nibble; the blitter keeps a copy from the writes to PICO-8 RAM); read: bit 0 busy |
 | 0x108 - 0x1cf | BLT_* | W | blitter operation registers (below) |
@@ -62,7 +64,8 @@ to address 0. Every download holds the CPU in reset and restarts it at 0.
 `rtl/p8_pix.sv` runs `p8.pset rd, x, y` and `p8.pget rd, x, y` (custom-0,
 funct3 0, funct7 2 / 3; `p8feat` 32): the pixel at (x >> 16, y >> 16)
 of 16.16 numbers, through the camera and the clip rectangle, on the
-screen 0x5f55 maps, as the runtime's plain path (mister_p8
+screen 0x5f55 maps (an upper page goes back to 0x6000 when the map, 0x5f56,
+is at 0x80 or above and overlaps it), as the runtime's plain path (mister_p8
 `p8_gfx::pset_plain` / `pget_plain`). pset draws the draw palette's
 colour of the pen 0x5f25 (compiled code stores a colour argument there
 first, as `pset` does) and answers 0, or 1 when the runtime must do it: a

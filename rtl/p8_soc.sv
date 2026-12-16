@@ -39,6 +39,7 @@ module p8_soc #(
 	input       [7:0] mouse_wheel,  // ps2_mouse_ext[7:0]
 	input      [10:0] ps2_key,
 	input      [31:0] frames,       // FRAMES register (0 = run forever)
+	input      [32:0] timestamp,    // hps_io TIMESTAMP: bit 32 toggles when MiSTer Main sends the time (CLOCK)
 	input             show_fps,     // fps overlay
 	input       [2:0] scale,        // CRT scale: 1x, 1.5x, 1.75x, 2x, 3x, 4x (p8_video)
 
@@ -319,6 +320,28 @@ end endgenerate
 
 reg  [63:0] cycles;
 wire [31:0] vcount;
+
+// CLOCK (0x080): seconds since 1970-01-01 in MiSTer's local time. Main
+// sends hps_io's TIMESTAMP once, when it loads the core (user_io_send_rtc
+// in user_io_init); the core counts on from it, at CLK_HZ. 0 until then.
+// No reset: the CPU's resets (downloads, the OSD's Reset) keep the time.
+// CLOCK_SUB (0x084): clock cycles into the second.
+reg  [31:0] clk_sec = 32'd0;
+reg  [26:0] clk_sub = 27'd0;
+reg         clk_tog = 1'b0;
+always @(posedge clk) begin
+	if (timestamp[32] != clk_tog) begin
+		clk_tog <= timestamp[32];
+		clk_sec <= timestamp[31:0];
+		clk_sub <= 27'd0;
+	end else if (clk_sub == CLK_HZ - 1) begin
+		clk_sub <= 27'd0;
+		if (clk_sec != 32'd0) clk_sec <= clk_sec + 32'd1;
+	end else begin
+		clk_sub <= clk_sub + 27'd1;
+	end
+end
+
 wire [11:0] au_level;
 wire  [9:0] mreg    = dm_addr[11:2];
 // a store to the blitter's registers (0x100-0x1ff) while it runs waits: it
@@ -502,6 +525,8 @@ always @* begin
 		10'h019: mmio_q = buf_size;
 		10'h01b: mmio_q = ss_q[31:0];
 		10'h01c: mmio_q = ss_q[63:32];
+		10'h020: mmio_q = clk_sec;
+		10'h021: mmio_q = {5'd0, clk_sub};
 		10'h040: mmio_q = blt_id;
 		10'h041: mmio_q = {31'd0, blt_busy};
 		10'h080: mmio_q = 32'h41505503;            // audio unit: "APU", version 3 (wave tables, 128-sample RUN / PUSH)

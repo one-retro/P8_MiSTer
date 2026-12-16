@@ -21,6 +21,8 @@
 //                [--carts DIR] (answer the BIOS's requests for carts, its console
 //                              lines "bios: load() asks for ..." and "bios: reload()
 //                              asks for ...", with downloads from DIR, as a user would)
+//                [--clock SECONDS] (hps_io's TIMESTAMP, sent once at the start as
+//                              main sends it when it loads the core: CLOCK)
 //
 // The image is downloaded as boot.rom (index 0): the program at address 0.
 // At exit it prints audio-drops N: samples written to a full audio FIFO.
@@ -250,6 +252,7 @@ int main(int argc, char** argv) {
 	uint64_t audio_drops = 0;
 	uint64_t ic_switches = 0, ic_fills = 0;   // the I$'s events (pm: way switch, line filled)
 	uint32_t buttons = 0;
+	uint32_t clock = 0;   // --clock: TIMESTAMP (0: none sent)
 	int reset_at = 0;
 	uint64_t reset_cyc = 0;
 	uint64_t reset_rd = 0;
@@ -278,6 +281,7 @@ int main(int argc, char** argv) {
 		else if (a == "--ppm") ppm = next();
 		else if (a == "--wav") wav = next();
 		else if (a == "--buttons") buttons = strtoul(next(), 0, 0);
+		else if (a == "--clock") clock = strtoul(next(), 0, 0);
 		else if (a == "--trace-pc") trace_pc = true;
 		else if (a == "--check-video") check_video = true;
 		else if (a == "--show-fps") show_fps = true;
@@ -350,6 +354,8 @@ int main(int argc, char** argv) {
 	t->reset = 1;
 	t->frames = frames;
 	t->buttons = buttons;
+	// (bit 32 toggled: main sent it)
+	t->timestamp = clock ? (1ull << 32 | clock) : 0;
 	t->show_fps = show_fps;
 	t->scale = scale;
 	t->ioctl_download = 0;
