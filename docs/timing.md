@@ -110,7 +110,11 @@ fetch loop into the I$ RAMs' addresses, 244 blocks, fails at 8 of 12;
 it was -0.16 ns at 261205); with the audio unit's 128-sample
 blocks (version 3) seed 1 (+0.008 ns setup, +0.244 ns hold, HDMI +0.794
 ns setup) at 261212, again the only one of seeds 1-12 that passes (mean
--0.39 ns, median -0.33 ns). The date is in the netlist (the
+-0.39 ns, median -0.33 ns); with the clock (CLOCK from MiSTer Main's
+TIMESTAMP) and pset's page kickback seed 13 (+0.007 ns setup, +0.236 ns
+hold, HDMI +0.551 ns setup) at 261217, the only one of seeds 1-18 that
+passes (mean -0.28 ns, median -0.21 ns; the failing paths the CPU's E
+stage and the D$, not the new logic). The date is in the netlist (the
 framework's "V,v" config string): at 261204 seed 6 fails by 0.625 ns.
 `make core` dates the core by its sources' last commit, so search seeds
 with that date (the day the seed is committed) and the Makefile's flow.
